@@ -1,0 +1,13 @@
+#!/bin/sh
+# LinkFusion installer, before copying files: stop an older version so its
+# files can be replaced. Both restore the settings they changed when they stop.
+LABEL=com.linkfusion.daemon
+if /bin/launchctl print "system/$LABEL" >/dev/null 2>&1; then
+  /bin/launchctl bootout "system/$LABEL" 2>/dev/null || true
+fi
+/usr/bin/pkill -TERM -x LinkFusion 2>/dev/null || true
+for i in 1 2 3 4 5 6 7 8 9 10; do
+  /usr/bin/pgrep -x LinkFusion >/dev/null 2>&1 || break
+  sleep 0.5
+done
+exit 0

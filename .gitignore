@@ -1,0 +1,5 @@
+/dist/
+/bin/
+.DS_Store
+cmd/linkfusion-setup/payload/*
+!cmd/linkfusion-setup/payload/README.txt

@@ -1,0 +1,22 @@
+#!/bin/sh
+# LinkFusion installer, after copying files: write the default config if
+# there is none, install and start the background service, add the
+# `linkfusion` command, and open the menu bar app for the person at the screen.
+set -e
+CLI=/Applications/LinkFusion.app/Contents/Helpers/linkfusion
+CFG="/Library/Application Support/LinkFusion/config.json"
+if [ ! -f "$CFG" ]; then
+  "$CLI" config init -service
+fi
+"$CLI" service install
+# The command line tool, only where /usr/local/bin already exists (we do not
+# create folders we would leave behind on uninstall).
+if [ -d /usr/local/bin ] && [ ! -e /usr/local/bin/linkfusion ]; then
+  ln -s "$CLI" /usr/local/bin/linkfusion
+fi
+CONSOLE_USER=$(/usr/bin/stat -f %Su /dev/console)
+if [ -n "$CONSOLE_USER" ] && [ "$CONSOLE_USER" != "root" ]; then
+  CONSOLE_UID=$(/usr/bin/id -u "$CONSOLE_USER")
+  /bin/launchctl asuser "$CONSOLE_UID" /usr/bin/open -a /Applications/LinkFusion.app || true
+fi
+exit 0
