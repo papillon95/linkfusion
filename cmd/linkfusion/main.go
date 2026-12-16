@@ -38,7 +38,7 @@ import (
 	"linkfusion/internal/tunmode"
 )
 
-var version = "0.7.2"
+var version = "0.7.3"
 
 func main() {
 	args := os.Args[1:]

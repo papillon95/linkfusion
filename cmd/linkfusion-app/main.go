@@ -25,7 +25,7 @@ import (
 	"linkfusion/internal/core"
 )
 
-var version = "0.7.2"
+var version = "0.7.3"
 
 //go:embed frontend
 var frontend embed.FS

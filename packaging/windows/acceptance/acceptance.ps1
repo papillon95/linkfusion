@@ -275,6 +275,8 @@ Check '4.5' '崩溃后用 restore 还原系统代理' ($null -eq (Compare-Object
 
 # =====================================================================
 Step '5. 虚拟网卡模式（由服务开启）'
+# 实体网卡的 DNS 服务器（开启后不应再能直接问它）
+$physDns = (Get-DnsClientServerAddress -AddressFamily IPv4 -ErrorAction SilentlyContinue | Where-Object { $_.ServerAddresses -and $_.InterfaceAlias -notmatch 'LinkFusion|Loopback' } | Select-Object -First 1).ServerAddresses | Select-Object -First 1
 & $cli ctl tun on 2>&1 | Tee-Object -Variable tunOut | Out-Host
 $st = $null
 $on = Wait-Until { $script:st = Get-LFStatus; $script:st -and $script:st.tun } 30
@@ -287,6 +289,10 @@ if ($on) {
     Check '5.3' '0.0.0.0/1 与 128.0.0.0/1 路由指向虚拟网卡' ([bool]$r1 -and [bool]$r2) ''
     $ip = (Resolve-DnsName -Name 'www.apple.com' -Type A -DnsOnly -ErrorAction SilentlyContinue | Where-Object { $_.IPAddress } | Select-Object -First 1).IPAddress
     Check '5.4' 'DNS 由 LinkFusion 接管（返回 198.18.x.x 假地址）' ("$ip" -match '^198\.(18|19)\.') "www.apple.com → $ip"
+    if ($physDns) {
+        $leak = Resolve-DnsName -Name 'www.microsoft.com' -Type A -Server $physDns -DnsOnly -QuickTimeout -ErrorAction SilentlyContinue | Where-Object { $_.IPAddress }
+        Check '5.4b' '程序不能绕过 LinkFusion 直接问实体网卡的 DNS' (-not $leak) "直接问 $physDns：$(if ($leak) { '有回答（绕过了）' } else { '被拦下' })"
+    }
     $c = Http-Code @('--noproxy', '*')
     Check '5.5' '不设代理的程序也能上网' ($c -match '^(200|301|302)$') "HTTP $c"
     if ($c -notmatch '^(200|301|302)$' -or "$ip" -notmatch '^198\.(18|19)\.') {
@@ -332,6 +338,10 @@ if ($on) {
     Check '5.12' 'DNS 设置已还原' (-not $dd) (($dd | ForEach-Object { "$($_.SideIndicator) $($_.InputObject)" }) -join '；')
     $c = Http-Code @('--noproxy', '*')
     Check '5.13' '关闭后直接上网正常' ($c -match '^(200|301|302)$') "HTTP $c"
+    if ($physDns) {
+        $ok = Resolve-DnsName -Name 'www.microsoft.com' -Type A -Server $physDns -DnsOnly -ErrorAction SilentlyContinue | Where-Object { $_.IPAddress }
+        Check '5.14' '关闭后 DNS 拦截已撤销' ([bool]$ok) "直接问 $physDns"
+    }
 }
 
 # =====================================================================

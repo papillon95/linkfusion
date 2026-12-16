@@ -15,6 +15,7 @@ import (
 
 	"golang.zx2c4.com/wireguard/tun"
 
+	"linkfusion/internal/dnsguard"
 	"linkfusion/internal/engine"
 	"linkfusion/internal/fakeip"
 	"linkfusion/internal/nic"
@@ -25,13 +26,14 @@ import (
 
 // tunRuntime is virtual network interface mode while it runs.
 type tunRuntime struct {
-	c    *Core
-	dev  tun.Device
-	st   *tunstack.Stack
-	mode *tunmode.Manager
-	pool *fakeip.Pool
-	dns  *fakeip.Server
-	name string
+	c     *Core
+	dev   tun.Device
+	st    *tunstack.Stack
+	mode  *tunmode.Manager
+	pool  *fakeip.Pool
+	dns   *fakeip.Server
+	name  string
+	guard dnsguard.Guard
 
 	mu         sync.Mutex
 	defIf      string
@@ -89,6 +91,13 @@ func (c *Core) startTUN(ctx context.Context, mode *tunmode.Manager) error {
 		c.Router.SetDirect(nil)
 		return fmt.Errorf("set up routes and DNS: %w", err)
 	}
+	// Windows also asks the physical adapters' DNS servers; stop that so
+	// every lookup comes to LinkFusion and site rules apply to all traffic.
+	if g, err := dnsguard.Block(fakeip.DNSAddr, dnsguard.OwnPrograms()); err != nil {
+		c.log.Warn("could not keep DNS on LinkFusion; some programs may get answers from the physical networks' DNS", "err", err)
+	} else {
+		rt.guard = g
+	}
 	c.tun.Store(rt)
 	c.log.Info("virtual network interface mode on: all programs now go through LinkFusion",
 		"interface", rt.name, "direct via", rt.defIf, "dns", fakeip.DNSAddr)
@@ -110,6 +119,9 @@ func (c *Core) stopTUN() error {
 	rt := c.tun.Swap(nil)
 	if rt == nil {
 		return nil
+	}
+	if rt.guard != nil {
+		rt.guard.Close()
 	}
 	err := rt.mode.Down()
 	rt.dev.Close() // first: it ends the stack's reading goroutine, so Close need not wait
