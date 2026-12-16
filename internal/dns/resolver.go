@@ -43,12 +43,17 @@ type Resolver struct {
 type cacheEntry struct {
 	ips     []net.IP
 	expires time.Time
+	err     error // the servers did not answer: fail fast until expires
 }
 
 const (
 	minTTL = 10 * time.Second
 	maxTTL = 10 * time.Minute
 	negTTL = 5 * time.Second
+	// failTTL: after the link's DNS servers failed to answer, further
+	// names fail at once for this long instead of each waiting for the
+	// timeout, so connections go to another link without delay.
+	failTTL = 5 * time.Second
 )
 
 // New returns a resolver whose queries all go through dial.
@@ -82,7 +87,35 @@ func (r *Resolver) Mode() string {
 	if r.doh != nil {
 		return "DoH " + strings.Join(r.cfg.DoH, ", ")
 	}
-	return "DNS " + strings.Join(r.cfg.Servers, ", ")
+	return "DNS " + strings.Join(r.servers(), ", ")
+}
+
+// failKey is the cache entry that records failing servers (not a valid name).
+const failKey = " failing"
+
+func (r *Resolver) servers() []string {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return r.cfg.Servers
+}
+
+// Servers returns the plain DNS servers in use (host:port).
+func (r *Resolver) Servers() []string { return r.servers() }
+
+// SetServers replaces the plain DNS servers, for example after the network
+// handed out new ones, and forgets cached answers from the old ones.
+func (r *Resolver) SetServers(servers []string) {
+	norm := make([]string, 0, len(servers))
+	for _, s := range servers {
+		if _, _, err := net.SplitHostPort(s); err != nil {
+			s = net.JoinHostPort(s, "53")
+		}
+		norm = append(norm, s)
+	}
+	r.mu.Lock()
+	r.cfg.Servers = norm
+	r.cache = map[string]cacheEntry{}
+	r.mu.Unlock()
 }
 
 // LookupIP returns the addresses of host, IPv4 first.
@@ -96,6 +129,10 @@ func (r *Resolver) LookupIP(ctx context.Context, host string) ([]net.IP, error) 
 	}
 	now := time.Now()
 	r.mu.Lock()
+	if e, ok := r.cache[failKey]; ok && now.Before(e.expires) {
+		r.mu.Unlock()
+		return nil, e.err
+	}
 	if e, ok := r.cache[host]; ok && now.Before(e.expires) {
 		r.mu.Unlock()
 		if len(e.ips) == 0 {
@@ -146,6 +183,11 @@ func (r *Resolver) LookupIP(ctx context.Context, host string) ([]net.IP, error) 
 	}
 	if len(ips) == 0 {
 		if firstErr != nil && !nx {
+			if ctx.Err() == nil {
+				r.mu.Lock()
+				r.cache[failKey] = cacheEntry{expires: time.Now().Add(failTTL), err: firstErr}
+				r.mu.Unlock()
+			}
 			return nil, firstErr
 		}
 		r.put(host, nil, negTTL)
@@ -198,11 +240,12 @@ func (r *Resolver) query(ctx context.Context, host string, qtype uint16) (respon
 	if err != nil {
 		return response{}, err
 	}
-	if len(r.cfg.Servers) == 0 {
+	servers := r.servers()
+	if len(servers) == 0 {
 		return response{}, errors.New("dns: no servers configured")
 	}
 	var lastErr error
-	for _, srv := range r.cfg.Servers {
+	for _, srv := range servers {
 		resp, err := r.udpQuery(ctx, srv, q, id, qtype)
 		if err == nil && resp.truncated {
 			resp, err = r.tcpQuery(ctx, srv, q, id, qtype)

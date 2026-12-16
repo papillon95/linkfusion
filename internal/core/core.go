@@ -89,6 +89,11 @@ func Start(ctx context.Context, o Options) (*Core, error) {
 	if len(cfg.DNS.Fallback) > 0 {
 		c.dns.Fallback = cfg.DNS.Fallback
 	}
+	if cfg.TUN && c.dns.Mode == "system" {
+		// The system resolver is LinkFusion's own fake DNS while TUN mode
+		// is on: its answers cannot be reached over a physical link.
+		c.dns.Mode = "link"
+	}
 
 	nics, err := nic.Discover(cfg.Interfaces)
 	if err != nil {
@@ -228,6 +233,9 @@ func (c *Core) watch(ctx context.Context) {
 		}
 		c.rescan(ctx)
 		if rt := c.tun.Load(); rt != nil {
+			if err := rt.mode.Maintain(); err != nil && i%20 == 0 {
+				c.log.Warn("virtual network interface: adapting to the network change failed", "err", err)
+			}
 			if err := rt.refreshDirect(); err != nil && i%20 == 0 {
 				c.log.Warn("direct traffic: cannot find the physical default interface", "err", err)
 			}
@@ -252,6 +260,9 @@ func (c *Core) rescan(ctx context.Context) {
 	for _, n := range nics {
 		if ob, ok := c.outs[n.Name]; ok && ob.Key() == engine.KeyFor(n) {
 			next[n.Name] = ob
+			if ob.RefreshDNS(15 * time.Second) {
+				c.log.Info("link DNS changed", "name", n.Name, "dns", ob.DNS())
+			}
 			continue
 		}
 		changed = true

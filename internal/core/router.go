@@ -10,6 +10,7 @@ import (
 	"net"
 	"net/netip"
 	"strconv"
+	"sync"
 	"sync/atomic"
 
 	"linkfusion/internal/engine"
@@ -178,21 +179,42 @@ func (r *Router) OpenUDPDirect(ctx context.Context) (proxy.UDPSession, error) {
 type udpSession struct {
 	pc     net.PacketConn
 	lookup func(ctx context.Context, host string) ([]net.IP, error)
+
+	mu     sync.Mutex
+	pinned map[string]net.IP // host → the address this session talks to
 }
 
+// WriteTo sends to host:port. A name is resolved once per session and the
+// address kept: a QUIC or game session must not jump to another server of a
+// CDN when the DNS answer changes, and later packets skip the lookup.
 func (u *udpSession) WriteTo(p []byte, host string, port int) (int, error) {
+	u.mu.Lock()
+	ip := u.pinned[host]
+	u.mu.Unlock()
+	if ip != nil {
+		return u.pc.WriteTo(p, &net.UDPAddr{IP: ip, Port: port})
+	}
 	ips, err := u.lookup(context.Background(), host)
 	if err != nil {
 		return 0, err
 	}
-	only4 := false
-	if la, ok := u.pc.LocalAddr().(*net.UDPAddr); ok && la.IP.To4() != nil && !la.IP.IsUnspecified() {
-		only4 = true
+	only4, only6 := false, false
+	if la, ok := u.pc.LocalAddr().(*net.UDPAddr); ok && !la.IP.IsUnspecified() {
+		only4 = la.IP.To4() != nil
+		only6 = !only4
 	}
 	for _, ip := range ips {
-		if only4 && ip.To4() == nil {
+		if (only4 && ip.To4() == nil) || (only6 && ip.To4() != nil) {
 			continue
 		}
+		u.mu.Lock()
+		if u.pinned == nil {
+			u.pinned = map[string]net.IP{}
+		}
+		if len(u.pinned) < 256 {
+			u.pinned[host] = ip
+		}
+		u.mu.Unlock()
 		return u.pc.WriteTo(p, &net.UDPAddr{IP: ip, Port: port})
 	}
 	return 0, errors.New("no address of a usable family for " + host)

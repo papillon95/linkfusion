@@ -198,3 +198,30 @@ func TestBuildQueryRejectsBadNames(t *testing.T) {
 		}
 	}
 }
+
+// When a link's DNS servers do not answer, the next names fail at once for
+// a few seconds instead of each waiting for the timeout, so connections
+// move to another link without delay.
+func TestDeadServersFailFast(t *testing.T) {
+	hang := func(ctx context.Context, network, address string) (net.Conn, error) {
+		<-ctx.Done()
+		return nil, ctx.Err()
+	}
+	r := New(Config{Servers: []string{"192.0.2.1"}, Timeout: 200 * time.Millisecond}, hang)
+	if _, err := r.LookupIP(context.Background(), "a.example"); err == nil {
+		t.Fatal("expected a failure")
+	}
+	t0 := time.Now()
+	if _, err := r.LookupIP(context.Background(), "b.example"); err == nil {
+		t.Fatal("expected a failure")
+	}
+	if d := time.Since(t0); d > 50*time.Millisecond {
+		t.Fatalf("second name waited %v for dead servers", d)
+	}
+	r.SetServers([]string{"192.0.2.2"}) // new servers: try again
+	t0 = time.Now()
+	r.LookupIP(context.Background(), "c.example")
+	if time.Since(t0) < 150*time.Millisecond {
+		t.Fatal("new servers were not tried")
+	}
+}
