@@ -155,7 +155,7 @@ func (b *backend) handler(assets http.Handler) http.Handler {
 		case "en":
 			zh = false
 		}
-		res, err := b.speedTest(r.Context(), 12*time.Second, zh)
+		res, err := b.speedTest(r.Context(), 10*time.Second, zh)
 		w.Header().Set("Content-Type", "application/json")
 		if err != nil {
 			w.WriteHeader(http.StatusInternalServerError)

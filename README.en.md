@@ -12,7 +12,7 @@ Runs on **macOS 13+** (Apple silicon and Intel) and **Windows 10 / 11** (x64 and
 
 - **One button**: press "Start boosting" and every program — Steam, browsers, games, download tools — uses all your networks. Nothing to set up in those programs.
 - **Clear network status**: each network is shown with a plain name and icon ("Wi-Fi", "iPhone hotspot"), whether it works and how fast it is running. With only one network, it tells you how to add another.
-- **Test speed**: downloads over all networks for 12 seconds and shows the combined speed. It picks the fastest test servers from where you are (Cloudflare, or Alibaba / Huawei / Tencent Cloud mirrors in China).
+- **Test speed**: downloads over each network by itself, then over all of them together, and shows how many times faster the combination really is (or that it isn't, e.g. when two networks share one broadband line). It picks the fastest test servers from where you are (Cloudflare, or Alibaba / Huawei / Tencent Cloud mirrors in China).
 - **Steam example**: a four-step walkthrough that checks each step for you.
 - **Self-healing**: a network that drops out is skipped and added back when it recovers.
 - **Phone data**: shows how much of your phone's data has been used, warns you at a limit you choose, and can make the phone share less.

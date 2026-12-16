@@ -341,30 +341,37 @@ async function runSpeed(btn, out) {
   btn.disabled = true;
   btn.textContent = t("speed.testing");
   out.textContent = t("speed.running");
-  const sum = {};
-  let n = 0;
-  const timer = setInterval(async () => {
-    const st = await api("GET", "/v1/status").catch(() => null);
-    if (!st) return;
-    n++;
-    for (const l of st.links) sum[l.Name] = (sum[l.Name] || 0) + l.RxRate;
-  }, 1000);
   try {
     const r = await fetch("/app/speedtest?lang=" + LANG, { method: "POST" });
     const d = await r.json();
     if (!r.ok) throw new Error(d.error || r.statusText);
-    const parts = Object.entries(sum).filter(([, v]) => v / Math.max(n, 1) > 20 * 1024)
-      .map(([k, v]) => `${labelOf(k)} ${rate(v / Math.max(n, 1))}`);
-    out.textContent = t("speed.result", { rate: rate(d.rate) }) +
-      (parts.length > 1 ? t("speed.parts", { parts: parts.join(" + ") }) : parts.length === 1 ? t("speed.onlyOne", { part: parts[0] }) : "") +
-      (d.source ? t("speed.source", { source: d.source }) : "");
+    out.textContent = speedText(d);
   } catch (e) {
     out.textContent = t("speed.failed", { msg: e.message });
   } finally {
-    clearInterval(timer);
     btn.disabled = false;
     btn.textContent = old;
   }
+}
+
+// speedText explains a speed test result. Every number in it was measured:
+// each network by itself, then all of them together through LinkFusion.
+function speedText(d) {
+  let s = t("speed.result", { rate: rate(d.rate) });
+  const alone = (d.alone || []).filter((a) => a.rate > 0);
+  if (alone.length > 1) {
+    const best = alone.reduce((a, b) => (b.rate > a.rate ? b : a));
+    const x = d.rate / best.rate;
+    const v = { x: x.toFixed(1), name: labelOf(best.name), best: rate(best.rate) };
+    s += x >= 1.15 ? t("speed.gain", v) : x >= 0.85 ? t("speed.noGain", v) : t("speed.worse", v);
+    s += t("speed.alone", { parts: alone.map((a) => `${labelOf(a.name)} ${rate(a.rate)}`).join(" · ") });
+  } else {
+    const parts = (d.parts || []).filter((p) => p.rate > 20 * 1024).map((p) => `${labelOf(p.name)} ${rate(p.rate)}`);
+    if (parts.length > 1) s += t("speed.parts", { parts: parts.join(" + ") });
+    else if (parts.length === 1) s += t("speed.onlyOne", { part: parts[0] });
+  }
+  if (d.source) s += t("speed.source", { source: d.source });
+  return s;
 }
 
 // ---------- 示例：Steam / Example: Steam ----------
