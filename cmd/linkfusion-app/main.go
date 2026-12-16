@@ -25,7 +25,7 @@ import (
 	"linkfusion/internal/core"
 )
 
-var version = "0.6.0-phase6"
+var version = "0.6.1"
 
 //go:embed frontend
 var frontend embed.FS
