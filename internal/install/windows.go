@@ -239,17 +239,9 @@ func UninstallWindows(o Options) error {
 	for _, e := range entries {
 		os.RemoveAll(filepath.Join(dir, e.Name()))
 	}
-	// If the folder outlives the minute, say why in %TEMP%\LinkFusion-uninstall.log.
-	script := "for($i=0;$i -lt 120;$i++){Start-Sleep -Milliseconds 500;" +
-		"Remove-Item -Recurse -Force -LiteralPath " + psQuote(dir) + " -ErrorAction SilentlyContinue;" +
-		"if(-not (Test-Path -LiteralPath " + psQuote(dir) + ")){break}};" +
-		"if(Test-Path -LiteralPath " + psQuote(dir) + "){$l=Join-Path $env:TEMP 'LinkFusion-uninstall.log';" +
-		"(Get-Date).ToString('s')+' could not remove '+" + psQuote(dir) + "|Out-File -Encoding utf8 $l;" +
-		"Get-ChildItem -Recurse -Force -LiteralPath " + psQuote(dir) + "|ForEach-Object{$_.FullName}|Out-File -Append -Encoding utf8 $l;" +
-		"$Error|Select-Object -First 5|ForEach-Object{$_.ToString()}|Out-File -Append -Encoding utf8 $l}"
-	c := hidden("powershell", "-NoProfile", "-NonInteractive", "-WindowStyle", "Hidden", "-Command", script)
-	c.SysProcAttr.CreationFlags |= 0x00000008 // DETACHED_PROCESS
-	if err := c.Start(); err != nil {
+	// The rest (this program, wintun.dll it has loaded) is deleted by a copy
+	// of the Setup program in %TEMP% once this process has exited.
+	if err := scheduleRemoval(dir); err != nil {
 		errs = append(errs, fmt.Errorf("schedule removal of %s: %w", dir, err))
 	} else {
 		o.log("removing %s", dir)
@@ -259,3 +251,85 @@ func UninstallWindows(o Options) error {
 
 // Uninstall removes LinkFusion from this computer.
 func Uninstall(o Options) error { return UninstallWindows(o) }
+
+// CleanupFlag starts the Setup program as the helper that deletes the
+// install folder after the uninstaller has exited.
+const CleanupFlag = "--linkfusion-cleanup"
+
+// scheduleRemoval copies the Setup program to a temporary folder and starts
+// it with CleanupFlag. Hidden PowerShell was unreliable for this: started
+// without a console it may never run.
+func scheduleRemoval(dir string) error {
+	src := filepath.Join(dir, WinSetupExe)
+	if _, err := os.Stat(src); err != nil {
+		if src, err = os.Executable(); err != nil {
+			return err
+		}
+	}
+	tmp, err := os.MkdirTemp("", "LinkFusion-uninstall-")
+	if err != nil {
+		return err
+	}
+	helper := filepath.Join(tmp, "LinkFusion-cleanup.exe")
+	if err := copyFile(src, helper); err != nil {
+		os.RemoveAll(tmp)
+		return err
+	}
+	c := hidden(helper, CleanupFlag, fmt.Sprint(os.Getpid()), dir)
+	c.SysProcAttr.CreationFlags |= windows.DETACHED_PROCESS | windows.CREATE_NEW_PROCESS_GROUP
+	c.Dir = tmp // never the folder being deleted
+	return c.Start()
+}
+
+func copyFile(src, dst string) error {
+	data, err := os.ReadFile(src)
+	if err != nil {
+		return err
+	}
+	return os.WriteFile(dst, data, 0o755)
+}
+
+// RunCleanup is the helper's work: wait for process pid to exit, delete dir,
+// then itself. What cannot be deleted now goes at the next restart, and
+// %TEMP%\LinkFusion-uninstall.log says why.
+func RunCleanup(pidArg, dir string) {
+	var pid uint32
+	fmt.Sscan(pidArg, &pid)
+	if h, err := windows.OpenProcess(windows.SYNCHRONIZE, false, pid); err == nil {
+		windows.WaitForSingleObject(h, 60*1000)
+		windows.CloseHandle(h)
+	}
+	var err error
+	for i := 0; i < 60; i++ {
+		if err = os.RemoveAll(dir); err == nil {
+			break
+		}
+		time.Sleep(500 * time.Millisecond)
+	}
+	if err != nil {
+		var left []string
+		filepath.Walk(dir, func(p string, fi os.FileInfo, e error) error {
+			if e == nil {
+				left = append(left, p)
+			}
+			return nil
+		})
+		// Deepest first, so folders are empty when their turn comes.
+		for i := len(left) - 1; i >= 0; i-- {
+			deleteAtReboot(left[i])
+		}
+		msg := time.Now().Format(time.RFC3339) + " could not remove " + dir + ": " + err.Error() +
+			"\r\nleft (deleted at the next restart):\r\n" + strings.Join(left, "\r\n") + "\r\n"
+		os.WriteFile(filepath.Join(os.TempDir(), "LinkFusion-uninstall.log"), []byte(msg), 0o644)
+	}
+	if self, err := os.Executable(); err == nil {
+		deleteAtReboot(self)
+		deleteAtReboot(filepath.Dir(self))
+	}
+}
+
+func deleteAtReboot(p string) {
+	if u, err := windows.UTF16PtrFromString(p); err == nil {
+		windows.MoveFileEx(u, nil, windows.MOVEFILE_DELAY_UNTIL_REBOOT)
+	}
+}

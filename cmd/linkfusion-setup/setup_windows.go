@@ -22,6 +22,10 @@ var version = "0.6.0-phase6"
 var payload embed.FS
 
 func run() {
+	if len(os.Args) == 4 && os.Args[1] == install.CleanupFlag {
+		install.RunCleanup(os.Args[2], os.Args[3])
+		return
+	}
 	var uninstall, quiet, keep bool
 	for _, a := range os.Args[1:] {
 		switch strings.ToLower(strings.TrimLeft(a, "/-")) {

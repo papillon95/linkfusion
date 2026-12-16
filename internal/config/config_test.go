@@ -59,3 +59,12 @@ func TestRejectsMistakes(t *testing.T) {
 		}
 	}
 }
+
+func TestLoadWithByteOrderMark(t *testing.T) {
+	p := filepath.Join(t.TempDir(), "config.json")
+	os.WriteFile(p, []byte("\xef\xbb\xbf{\"logLevel\":\"debug\"}"), 0o644)
+	c, err := Load(p)
+	if err != nil || c.LogLevel != "debug" {
+		t.Fatalf("%+v %v", c.LogLevel, err)
+	}
+}

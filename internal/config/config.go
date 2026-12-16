@@ -104,6 +104,8 @@ func Load(path string) (Config, error) {
 	if err != nil {
 		return c, err
 	}
+	// Notepad and Windows PowerShell may save UTF-8 with a byte order mark.
+	b = bytes.TrimPrefix(b, []byte("\xef\xbb\xbf"))
 	dec := json.NewDecoder(bytes.NewReader(b))
 	dec.DisallowUnknownFields()
 	if err := dec.Decode(&c); err != nil {

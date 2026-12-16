@@ -178,10 +178,13 @@ Check '1.6' '“已安装的应用”里有登记' ([bool]$reg) $(if ($reg) { "$
 if ($CI) {
     # 无人值守：服务改用详细日志，出问题时 service.log 里能看到每个连接
     $cfgPath = Join-Path $machineCfg 'config.json'
-    $j = Get-Content -Raw $cfgPath | ConvertFrom-Json
-    $j | Add-Member -NotePropertyName logLevel -NotePropertyValue 'debug' -Force
-    $j | ConvertTo-Json -Depth 20 | Set-Content -Encoding UTF8 $cfgPath
+    $txt = [IO.File]::ReadAllText($cfgPath)
+    if ($txt -notmatch '"logLevel"') {
+        $i = $txt.IndexOf('{')
+        [IO.File]::WriteAllText($cfgPath, $txt.Insert($i + 1, '"logLevel":"debug",'))
+    }
     Restart-Service LinkFusion
+    Wait-Until { (Get-Service LinkFusion).Status -eq 'Running' } 20 | Out-Null
 }
 $svcLog = Join-Path $machineCfg 'service.log'
 
