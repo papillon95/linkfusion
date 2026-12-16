@@ -175,7 +175,9 @@ function netList() {
     const i = S.ifaces.find((x) => x.name === name) || {};
     const l = byName[name];
     return { name, label: i.label || name, kind: i.kind || "other", ip: i.ipv4 || i.ipv6 || "",
-      used: !chosen || chosen.has(name), healthy: !!(l && l.Healthy), rx: l ? l.RxRate : 0 };
+      used: !chosen || chosen.has(name), healthy: !!(l && l.Healthy), rx: l ? l.RxRate : 0,
+      bytes: l ? l.RxBytes + l.TxBytes : 0, active: l ? l.Active : 0,
+      weight: (S.cfg && S.cfg.weights && S.cfg.weights[name]) || 1 };
   });
 }
 const goodNets = () => netList().filter((n) => n.used && n.healthy);
@@ -258,7 +260,8 @@ function renderNets(state) {
       el("span", { class: "net-ic" }, el("svg", {}, svgUse(KIND_ICON[n.kind] || "i-net"))),
       el("div", { class: "net-body" },
         el("div", { class: "net-name", title: n.name }, n.label),
-        el("div", { class: "net-meta" }, status, n.ip ? " · " + n.ip : "")),
+        el("div", { class: "net-meta" }, status, n.ip ? " · " + n.ip : ""),
+        n.kind === "phone" && n.used ? phoneUsage(n) : null),
       n.used && n.healthy && state === "on" ? el("span", { class: "net-speed" }, rate(n.rx)) : null);
   });
   if (good < 2) {
@@ -269,10 +272,53 @@ function renderNets(state) {
   $("#nets").replaceChildren(...cards);
 }
 
+// ---------- 手机流量 ----------
+// 上限（GB）存在本机；0 表示不提醒。用量是 LinkFusion 这次启动以来经过这条网络的流量。
+const phoneLimit = () => parseFloat(localStorage.getItem("lf-phone-limit-gb") || "0") || 0;
+function phoneUsage(n) {
+  const lim = phoneLimit();
+  const over = lim > 0 && n.bytes >= lim * 1024 ** 3;
+  const set = el("a", { href: "#", onclick: (e) => {
+    e.preventDefault();
+    const v = prompt("手机流量用到多少 GB 时提醒你？（填 0 表示不提醒）", lim || 2);
+    if (v === null) return;
+    const g = parseFloat(v);
+    if (!(g >= 0)) { toast("请填一个数字", true); return; }
+    localStorage.setItem("lf-phone-limit-gb", String(g));
+    renderAccel();
+  } }, lim ? `上限 ${lim} GB` : "设流量上限");
+  return el("div", { class: "net-meta" + (over ? " bad-text" : "") },
+    el("span", { title: "LinkFusion 这次启动以来经过手机网络的流量" }, `已用 ${bytes(n.bytes)}`), n.weight < 1 ? "（少用）" : "", " · ", set);
+}
+function phoneOver(nets) {
+  const lim = phoneLimit();
+  return lim > 0 ? nets.find((n) => n.kind === "phone" && n.bytes >= lim * 1024 ** 3 && n.weight >= 1) : null;
+}
+
 function renderTip(nets) {
   const tip = $("#tip");
   if (!S.status) { tip.hidden = true; return; }
   tip.hidden = false;
+  const over = phoneOver(nets);
+  const single = accelState() === "on" && nets.length >= 2 &&
+    nets.reduce((a, n) => a + n.active, 0) === 1 && nets.reduce((a, n) => a + n.rx, 0) > 200 * 1024;
+  if (over) {
+    tip.className = "tip";
+    tip.replaceChildren(el("div", {},
+      el("h4", {}, `手机流量已经用了 ${bytes(over.bytes)}，超过你设的 ${phoneLimit()} GB`),
+      el("p", {}, "可以让它少分一点下载，或者先不用它。"),
+      el("div", { class: "actions left" },
+        el("button", { class: "btn primary", onclick: () => setWeight(over.name, 0.2) }, "让手机网络少分一点"),
+        el("button", { class: "btn", onclick: () => toggleIface(over.name, false) }, "先不用它"))));
+    return;
+  }
+  if (single) {
+    tip.className = "tip info";
+    tip.replaceChildren(el("div", {},
+      el("h4", {}, "现在只有 1 个连接在下载，所以只用上了一条网络"),
+      el("p", {}, "LinkFusion 把不同的连接分到不同的网络上，不会把一个连接拆开。Steam、浏览器下载、多线程下载工具会开很多连接，能叠加；只开一个连接的下载（有些网盘、视频）不会变快。")));
+    return;
+  }
   if (nets.length === 0) {
     tip.className = "tip";
     tip.replaceChildren(el("div", {}, el("h4", {}, "没有能上网的网络"), el("p", {}, "检查一下网线、Wi-Fi 是否连好。")));
@@ -475,13 +521,13 @@ async function toggleIface(name, on, input) {
   let list = S.cfg.interfaces.length ? [...S.cfg.interfaces] : [...all];
   list = on ? [...new Set([...list, name])] : list.filter((n) => n !== name);
   if (list.length === 0) {
-    input.checked = true;
+    if (input) input.checked = true;
     toast("至少要保留一张网卡", true);
     return;
   }
   const next = cloneCfg();
   next.interfaces = all.every((n) => list.includes(n)) ? [] : list;
-  if (!(await saveConfig(next, on ? `${name} 已加入聚合` : `${name} 已退出聚合`))) input.checked = !on;
+  if (!(await saveConfig(next, on ? `${name} 已加入聚合` : `${name} 已退出聚合`)) && input) input.checked = !on;
 }
 
 async function setWeight(name, v) {
