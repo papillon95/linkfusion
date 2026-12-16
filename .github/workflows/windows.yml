@@ -1,0 +1,77 @@
+# Windows 自动测试：在 GitHub 的 Windows 云电脑（x64 和 ARM64 各一台）上
+# 1) 跑单元测试；2) 构建安装包，用 packaging/windows/acceptance 里的验收脚本
+#    无人值守地走一遍：安装 → 服务 → 代理 → 系统代理 → 虚拟网卡 → 卸载并核对还原。
+# 云电脑只有一条网，看不出多条网合并提速；那部分仍需真机验证。
+name: Windows
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    name: 单元测试 (${{ matrix.arch }})
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { runner: windows-latest, arch: amd64 }
+          - { runner: windows-11-arm, arch: arm64 }
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+      - name: go vet
+        run: go vet ./...
+      - name: go test
+        run: go test ./...
+
+  acceptance:
+    name: 验收 (${{ matrix.arch }})
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { runner: windows-latest, arch: amd64 }
+          - { runner: windows-11-arm, arch: arm64 }
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+      - name: 构建安装包
+        shell: bash
+        run: |
+          bash scripts/build-windows-setup.sh
+          cp dist/LinkFusion-Setup-*-windows-${{ matrix.arch }}.exe packaging/windows/acceptance/
+      - name: 运行验收脚本
+        shell: cmd
+        run: powershell.exe -NoProfile -ExecutionPolicy Bypass -File packaging\windows\acceptance\acceptance.ps1 -CI -OutDir results
+      - name: 结果摘要
+        if: always()
+        shell: pwsh
+        run: |
+          $f = Get-ChildItem results -Recurse -Filter results.txt -ErrorAction SilentlyContinue | Select-Object -First 1
+          if ($f) {
+            "## 验收结果 (${{ matrix.arch }})" | Out-File -Append -Encoding utf8 $env:GITHUB_STEP_SUMMARY
+            '```' | Out-File -Append -Encoding utf8 $env:GITHUB_STEP_SUMMARY
+            Get-Content $f.FullName | Out-File -Append -Encoding utf8 $env:GITHUB_STEP_SUMMARY
+            '```' | Out-File -Append -Encoding utf8 $env:GITHUB_STEP_SUMMARY
+          }
+      - name: 上传验收结果
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: acceptance-${{ matrix.arch }}
+          path: results
+          if-no-files-found: warn

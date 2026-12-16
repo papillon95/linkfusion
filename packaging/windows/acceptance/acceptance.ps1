@@ -3,6 +3,9 @@
 # 卸载 → 再记录一次并对比。结果写到桌面的 LinkFusion-验收-<时间>.zip。
 # 只修改 LinkFusion 自己的东西；系统代理、路由、DNS 在测试中被改动后都会还原并核对。
 # 兼容 Windows PowerShell 5.1（Windows 10/11 自带）。
+# -CI：无人值守（GitHub Actions 用）：跳过人工界面检查，不等回车，有失败项时退出码为 1。
+# -OutDir：结果放到这个目录，默认是桌面。
+param([switch]$CI, [string]$OutDir)
 
 $ErrorActionPreference = 'Continue'
 $ProgressPreference = 'SilentlyContinue'
@@ -14,13 +17,14 @@ $here = Split-Path -Parent $MyInvocation.MyCommand.Path
 # ---------- 管理员权限 ----------
 $id = [Security.Principal.WindowsIdentity]::GetCurrent()
 if (-not ([Security.Principal.WindowsPrincipal]$id).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)) {
+    if ($CI) { Write-Host '需要管理员权限'; exit 1 }
     Write-Host '需要管理员权限，正在请求…'
     Start-Process powershell.exe -Verb RunAs -ArgumentList @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', "`"$PSCommandPath`"")
     exit
 }
 
 $stamp = Get-Date -Format 'yyyyMMdd-HHmmss'
-$desktop = [Environment]::GetFolderPath('Desktop')
+$desktop = if ($OutDir) { New-Item -ItemType Directory -Path $OutDir -Force | Out-Null; (Resolve-Path $OutDir).Path } else { [Environment]::GetFolderPath('Desktop') }
 $out = Join-Path $desktop "LinkFusion-验收-$stamp"
 New-Item -ItemType Directory -Path $out -Force | Out-Null
 Start-Transcript -Path (Join-Path $out 'log.txt') | Out-Null
@@ -151,7 +155,7 @@ Check '0.3' '找到安装程序' ([bool]$setup) $(if ($setup) { $setup.Name } el
 Check '0.4' '系统自带 curl.exe' (Test-Path $curl) $curl
 $hadInstall = Test-Path $dir
 if ($hadInstall) { Note '0.5' '已有旧版本' "$dir 已存在：安装会覆盖它，卸载后对比可能不完全一致" }
-if (-not $setup) { Stop-Transcript | Out-Null; Read-Host '缺少安装程序，按回车退出'; exit 1 }
+if (-not $setup) { Stop-Transcript | Out-Null; if (-not $CI) { Read-Host '缺少安装程序，按回车退出' }; exit 1 }
 Snap 'before'
 $proxyBefore = Get-Content (Join-Path $out 'snap-before\proxy.txt')
 $dnsBefore = Get-Content (Join-Path $out 'snap-before\dns.txt')
@@ -278,20 +282,29 @@ if ($on) {
 
 # =====================================================================
 Step '6. 界面（需要你看一眼）'
-Start-Process -FilePath (Join-Path $dir 'LinkFusion.exe')
-Write-Host ''
-Write-Host '已打开 LinkFusion 窗口。请按顺序试一下：' -ForegroundColor Yellow
-Write-Host '  1) 右下角托盘里有 LinkFusion 图标，点它能弹出菜单'
-Write-Host '  2) 首页“你的网络”里，每张卡片的名字和图标对得上（网线 / Wi-Fi / 手机）'
-Write-Host '  3) 点中间的大按钮“开始加速”，几秒后变成“加速中”'
-Write-Host '  4) 点“测一下”，等 12 秒，记下显示的合并速度'
-Write-Host '  5) 左边点“示例：Steam 下载”，前 3 步应该都是绿色 ✓；有 Steam 的话下载个游戏，看下面每条网络是否都有速度'
-Write-Host '  6) 回首页再点一次大按钮，停止加速'
-Write-Host '有问题的话请截图保存到桌面的验收文件夹里：' $out
-$ans = Read-Host '界面都正常吗？输入 y 表示正常，其他内容会记作问题描述'
-Check '6.1' '界面检查（人工）' ($ans -match '^(y|Y|是|正常)$') $ans
-$speed = Read-Host '“测一下”显示的合并速度是多少？（直接照抄，例如：合并速度 12.3 MB/s（以太网 8.1 MB/s + WLAN 4.2 MB/s））'
-Note '6.2' '测一下的结果（人工）' $speed
+if ($CI) {
+    # 无人值守：只确认窗口程序能启动并保持运行（需要 WebView2）
+    $app = Start-Process -FilePath (Join-Path $dir 'LinkFusion.exe') -PassThru
+    Start-Sleep -Seconds 8
+    $app.Refresh()
+    Check '6.1' '窗口程序能启动并保持运行' (-not $app.HasExited) $(if ($app.HasExited) { "已退出，退出码 $($app.ExitCode)" } else { "进程 $($app.Id)" })
+    Note '6.2' '界面' '无人值守模式：跳过人工界面检查'
+} else {
+    Start-Process -FilePath (Join-Path $dir 'LinkFusion.exe')
+    Write-Host ''
+    Write-Host '已打开 LinkFusion 窗口。请按顺序试一下：' -ForegroundColor Yellow
+    Write-Host '  1) 右下角托盘里有 LinkFusion 图标，点它能弹出菜单'
+    Write-Host '  2) 首页“你的网络”里，每张卡片的名字和图标对得上（网线 / Wi-Fi / 手机）'
+    Write-Host '  3) 点中间的大按钮“开始加速”，几秒后变成“加速中”'
+    Write-Host '  4) 点“测一下”，等 12 秒，记下显示的合并速度'
+    Write-Host '  5) 左边点“示例：Steam 下载”，前 3 步应该都是绿色 ✓；有 Steam 的话下载个游戏，看下面每条网络是否都有速度'
+    Write-Host '  6) 回首页再点一次大按钮，停止加速'
+    Write-Host '有问题的话请截图保存到桌面的验收文件夹里：' $out
+    $ans = Read-Host '界面都正常吗？输入 y 表示正常，其他内容会记作问题描述'
+    Check '6.1' '界面检查（人工）' ($ans -match '^(y|Y|是|正常)$') $ans
+    $speed = Read-Host '“测一下”显示的合并速度是多少？（直接照抄，例如：合并速度 12.3 MB/s（以太网 8.1 MB/s + WLAN 4.2 MB/s））'
+    Note '6.2' '测一下的结果（人工）' $speed
+}
 $tunLeft = Get-NetRoute -DestinationPrefix '0.0.0.0/1' -ErrorAction SilentlyContinue
 if ($tunLeft) {
     Write-Host '加速还开着，替你关掉…'
@@ -328,4 +341,5 @@ Compress-Archive -Path (Join-Path $out '*') -DestinationPath $zip -Force
 Write-Host ''
 Write-Host "结果已打包：$zip" -ForegroundColor Yellow
 Write-Host '请把这个 zip 文件发回来。'
+if ($CI) { exit $(if ($fail.Count) { 1 } else { 0 }) }
 Read-Host '按回车关闭'
