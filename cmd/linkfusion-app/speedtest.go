@@ -7,20 +7,35 @@ import (
 	"io"
 	"net/http"
 	"net/url"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
-)
 
-// speedTestURL serves as many bytes as asked; Cloudflare's speed test
-// endpoint, the same one the health check uses.
-const speedTestURL = "https://speed.cloudflare.com/__down?bytes=50000000"
+	"linkfusion/internal/speedsrc"
+)
 
 // SpeedResult is what the window shows after "测一下".
 type SpeedResult struct {
 	Bytes   int64   `json:"bytes"`
 	Seconds float64 `json:"seconds"`
-	Rate    float64 `json:"rate"` // bytes per second over the whole test
+	Rate    float64 `json:"rate"`   // bytes per second over the whole test
+	Source  string  `json:"source"` // where it downloaded from, e.g. "阿里云镜像"
+}
+
+// sourceName names a speed test server for the window.
+func sourceName(u string) string {
+	switch {
+	case strings.Contains(u, "cloudflare"):
+		return "Cloudflare"
+	case strings.Contains(u, "aliyun"):
+		return "阿里云镜像"
+	case strings.Contains(u, "huaweicloud"):
+		return "华为云镜像"
+	case strings.Contains(u, "tencent"):
+		return "腾讯云镜像"
+	}
+	return u
 }
 
 // speedTest downloads with several connections at once through
@@ -46,6 +61,18 @@ func (b *backend) speedTest(ctx context.Context, d time.Duration) (SpeedResult, 
 	tr := &http.Transport{Proxy: http.ProxyURL(proxy), MaxConnsPerHost: 0, DisableKeepAlives: true}
 	defer tr.CloseIdleConnections()
 	client := &http.Client{Transport: tr}
+	// The two fastest servers from here; connections alternate between them.
+	srcs := speedsrc.Rank(ctx, client, speedsrc.Sources, 6*time.Second)
+	if len(srcs) == 0 {
+		return SpeedResult{}, errors.New("测速服务器都连不上，请检查网络")
+	}
+	if len(srcs) > 2 {
+		srcs = srcs[:2]
+	}
+	var names []string
+	for _, u := range srcs {
+		names = append(names, sourceName(u))
+	}
 	ctx, cancel := context.WithTimeout(ctx, d)
 	defer cancel()
 	var total atomic.Int64
@@ -58,7 +85,7 @@ func (b *backend) speedTest(ctx context.Context, d time.Duration) (SpeedResult, 
 		go func(i int) {
 			defer wg.Done()
 			for ctx.Err() == nil {
-				req, _ := http.NewRequestWithContext(ctx, "GET", fmt.Sprintf("%s&lf=%d-%d", speedTestURL, i, time.Now().UnixNano()), nil)
+				req, _ := http.NewRequestWithContext(ctx, "GET", srcs[i%len(srcs)], nil)
 				resp, err := client.Do(req)
 				if err != nil {
 					if ctx.Err() == nil {
@@ -82,7 +109,7 @@ func (b *backend) speedTest(ctx context.Context, d time.Duration) (SpeedResult, 
 	}
 	wg.Wait()
 	secs := time.Since(start).Seconds()
-	r := SpeedResult{Bytes: total.Load(), Seconds: secs}
+	r := SpeedResult{Bytes: total.Load(), Seconds: secs, Source: strings.Join(names, "、")}
 	if secs > 0 {
 		r.Rate = float64(r.Bytes) / secs
 	}

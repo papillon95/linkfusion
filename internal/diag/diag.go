@@ -19,6 +19,7 @@ import (
 
 	"linkfusion/internal/engine"
 	"linkfusion/internal/nic"
+	"linkfusion/internal/speedsrc"
 )
 
 // Options controls a health check.
@@ -29,6 +30,7 @@ type Options struct {
 	Targets    []string                    // TCP probe targets (default 1.1.1.1:443, 223.5.5.5:443)
 	Bind       bool                        // download through each link and check its byte counter
 	BindURL    string                      // what to download for the bind check
+	BindURLs   []string                    // or several, tried in turn (default: speedsrc.Sources)
 	BindBytes  int64                       // how much of it
 	Extra      func(*Report)               // adds checks that need the caller's state
 	outbound   func(nic.Interface) linkOut // tests
@@ -109,8 +111,12 @@ func (o *Options) fill() {
 	if len(o.Targets) == 0 {
 		o.Targets = []string{"1.1.1.1:443", "223.5.5.5:443"}
 	}
-	if o.BindURL == "" {
-		o.BindURL = "https://speed.cloudflare.com/__down?bytes=2000000"
+	if len(o.BindURLs) == 0 {
+		if o.BindURL != "" {
+			o.BindURLs = []string{o.BindURL}
+		} else {
+			o.BindURLs = speedsrc.Sources // the first that works, see bindCheck
+		}
 	}
 	if o.BindBytes == 0 {
 		o.BindBytes = 2_000_000
@@ -298,16 +304,28 @@ func bindCheck(ctx context.Context, l *Link, out linkOut, o Options) {
 		l.Bind, l.BindDetail = "unknown", "cannot read interface counters: "+err.Error()
 		return
 	}
-	req, _ := http.NewRequestWithContext(ctx, "GET", o.BindURL, nil)
-	t0 := time.Now()
-	resp, err := client(out, 20*time.Second).Do(req)
-	if err != nil {
-		l.Bind, l.BindDetail = "unknown", "test download failed: "+err.Error()
+	// Try each server until one delivers: some are slow or blocked from
+	// some countries.
+	var n int64
+	var el time.Duration
+	for _, u := range o.BindURLs {
+		req, _ := http.NewRequestWithContext(ctx, "GET", u, nil)
+		t0 := time.Now()
+		resp, err := client(out, 20*time.Second).Do(req)
+		if err != nil {
+			l.Bind, l.BindDetail = "unknown", "test download failed: "+err.Error()
+			continue
+		}
+		n, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, o.BindBytes))
+		resp.Body.Close()
+		el = time.Since(t0)
+		if n >= o.BindBytes/2 {
+			break
+		}
+	}
+	if n == 0 && l.Bind == "unknown" {
 		return
 	}
-	n, _ := io.Copy(io.Discard, io.LimitReader(resp.Body, o.BindBytes))
-	resp.Body.Close()
-	el := time.Since(t0)
 	after, err := o.counters(l.Name)
 	if err != nil {
 		l.Bind, l.BindDetail = "unknown", "cannot read interface counters: "+err.Error()

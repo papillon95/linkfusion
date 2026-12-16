@@ -309,7 +309,8 @@ async function runSpeed(btn, out) {
     if (!r.ok) throw new Error(d.error || r.statusText);
     const parts = Object.entries(sum).filter(([, v]) => v / Math.max(n, 1) > 20 * 1024)
       .map(([k, v]) => `${labelOf(k)} ${rate(v / Math.max(n, 1))}`);
-    out.textContent = `合并速度 ${rate(d.rate)}` + (parts.length > 1 ? `（${parts.join(" + ")}）` : parts.length === 1 ? `（只有 ${parts[0]} 在跑）` : "");
+    out.textContent = `合并速度 ${rate(d.rate)}` + (parts.length > 1 ? `（${parts.join(" + ")}）` : parts.length === 1 ? `（只有 ${parts[0]} 在跑）` : "") +
+      (d.source ? ` · 测速服务器：${d.source}` : "");
   } catch (e) {
     out.textContent = "测速失败：" + e.message;
   } finally {
