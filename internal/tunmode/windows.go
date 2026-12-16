@@ -69,7 +69,27 @@ func (w winNetsh) DefaultInterface() (string, error) {
 	return d, nil
 }
 
-func (w winNetsh) HasIPv6() bool { return false } // IPv6 capture on Windows: later
+// HasIPv6 reports an IPv6 default route (::/0) among the active routes.
+func (w winNetsh) HasIPv6() bool {
+	out, err := w.run("route", "print", "-6")
+	return err == nil && hasIPv6Default(out)
+}
+
+// hasIPv6Default reads `route print -6`: its active routes have the
+// columns If, Metric, Network Destination, Gateway.
+func hasIPv6Default(out string) bool {
+	sc := bufio.NewScanner(strings.NewReader(out))
+	for sc.Scan() {
+		line := sc.Text()
+		if strings.Contains(line, "Persistent") || strings.Contains(line, "永久") {
+			return false // only active routes count
+		}
+		if f := strings.Fields(line); len(f) >= 4 && f[2] == "::/0" {
+			return true
+		}
+	}
+	return false
+}
 
 // Windows keeps no per-adapter DNS change: DNS is set on the TUN adapter,
 // which disappears with it.
@@ -77,6 +97,7 @@ func (w winNetsh) Snapshot() (json.RawMessage, error) { return json.RawMessage(`
 
 func (w winNetsh) Up(_ json.RawMessage, ifname string, ipv6 bool) error {
 	q := `name="` + ifname + `"`
+	iface := `interface="` + ifname + `"`
 	steps := [][]string{
 		// Duplicate address detection off first: on a Wintun adapter it can
 		// leave the address "tentative" for good, and then nothing can use
@@ -86,6 +107,14 @@ func (w winNetsh) Up(_ json.RawMessage, ifname string, ipv6 bool) error {
 		{"interface", "ipv4", "add", "route", "prefix=0.0.0.0/1", `interface="` + ifname + `"`, "nexthop=" + DNSIP, "metric=1", "store=active"},
 		{"interface", "ipv4", "add", "route", "prefix=128.0.0.0/1", `interface="` + ifname + `"`, "nexthop=" + DNSIP, "metric=1", "store=active"},
 		{"interface", "ipv4", "set", "dnsservers", q, "source=static", "address=" + DNSIP, "register=none", "validate=no"},
+	}
+	if ipv6 {
+		// IPv6 goes through LinkFusion too, so nothing bypasses it.
+		steps = append(steps,
+			[]string{"interface", "ipv6", "set", "interface", iface, "metric=1", "dadtransmits=0", "routerdiscovery=disabled", "store=active"},
+			[]string{"interface", "ipv6", "add", "address", iface, "address=" + TunIPv6 + "/64", "store=active"},
+			[]string{"interface", "ipv6", "add", "route", "prefix=::/1", iface, "metric=1", "store=active"},
+			[]string{"interface", "ipv6", "add", "route", "prefix=8000::/1", iface, "metric=1", "store=active"})
 	}
 	for _, s := range steps {
 		if _, err := w.run(netsh, s...); err != nil {
@@ -99,6 +128,9 @@ func (w winNetsh) Up(_ json.RawMessage, ifname string, ipv6 bool) error {
 func (w winNetsh) Restore(_ json.RawMessage, ifname string) error {
 	for _, p := range []string{"0.0.0.0/1", "128.0.0.0/1"} {
 		w.run(netsh, "interface", "ipv4", "delete", "route", "prefix="+p, `interface="`+ifname+`"`, "store=active")
+	}
+	for _, p := range []string{"::/1", "8000::/1"} {
+		w.run(netsh, "interface", "ipv6", "delete", "route", "prefix="+p, `interface="`+ifname+`"`, "store=active")
 	}
 	w.run("ipconfig", "/flushdns")
 	return nil

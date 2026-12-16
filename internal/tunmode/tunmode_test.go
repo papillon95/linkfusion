@@ -278,3 +278,44 @@ func TestWindowsCommands(t *testing.T) {
 		}
 	}
 }
+
+func TestWindowsIPv6(t *testing.T) {
+	out := `===========================================================================
+Active Routes:
+ If Metric Network Destination      Gateway
+ 14    266 ::/0                     fe80::1
+  1    331 ::1/128                  On-link
+ 14    266 2408:8207::/64           On-link
+===========================================================================
+Persistent Routes:
+  None
+`
+	if !hasIPv6Default(out) {
+		t.Fatal("default route not found")
+	}
+	none := strings.Replace(out, " 14    266 ::/0                     fe80::1\n", "", 1)
+	if hasIPv6Default(none) {
+		t.Fatal("found a default route that is not there")
+	}
+	persistentOnly := none + " 14    266 ::/0                     fe80::1\n"
+	if hasIPv6Default(persistentOnly) {
+		t.Fatal("a persistent route is not an active one")
+	}
+	var calls []string
+	w := winNetsh{run: func(n string, a ...string) (string, error) {
+		calls = append(calls, n+" "+strings.Join(a, " "))
+		return "", nil
+	}}
+	w.Up(nil, "LinkFusion", true)
+	all := strings.Join(calls, "\n")
+	for _, want := range []string{"ipv6 add address interface=\"LinkFusion\" address=" + TunIPv6 + "/64", "prefix=::/1", "prefix=8000::/1", "ipv6 set interface interface=\"LinkFusion\" metric=1 dadtransmits=0"} {
+		if !strings.Contains(all, want) {
+			t.Errorf("missing %q in\n%s", want, all)
+		}
+	}
+	calls = nil
+	w.Up(nil, "LinkFusion", false)
+	if strings.Contains(strings.Join(calls, "\n"), "ipv6") {
+		t.Error("IPv6 set up without IPv6")
+	}
+}
