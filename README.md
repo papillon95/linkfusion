@@ -44,20 +44,20 @@
 
 ## 下载
 
-当前版本 **0.7.2**（测试版，没有 Apple / 微软签名，个人和内部团队使用）：
+当前版本 **0.7.3**（测试版，没有 Apple / 微软签名，个人和内部团队使用）：
 
 | 系统 | 下载 | 大小 |
 |---|---|---|
-| Mac（Apple 芯片和 Intel 通用，macOS 13+） | [LinkFusion-0.7.2.pkg](https://mamahug-1256157831.cos.ap-guangzhou.myqcloud.com/linkfusion/releases/v0.7.2/LinkFusion-0.7.2.pkg) | 21 MB |
-| Windows 10 / 11（普通电脑，x64） | [LinkFusion-Setup-0.7.2-windows-amd64.exe](https://mamahug-1256157831.cos.ap-guangzhou.myqcloud.com/linkfusion/releases/v0.7.2/LinkFusion-Setup-0.7.2-windows-amd64.exe) | 32 MB |
-| Windows 11 ARM（骁龙笔记本等） | [LinkFusion-Setup-0.7.2-windows-arm64.exe](https://mamahug-1256157831.cos.ap-guangzhou.myqcloud.com/linkfusion/releases/v0.7.2/LinkFusion-Setup-0.7.2-windows-arm64.exe) | 29 MB |
+| Mac（Apple 芯片和 Intel 通用，macOS 13+） | [LinkFusion-0.7.3.pkg](https://mamahug-1256157831.cos.ap-guangzhou.myqcloud.com/linkfusion/releases/v0.7.3/LinkFusion-0.7.3.pkg) | 21 MB |
+| Windows 10 / 11（普通电脑，x64） | [LinkFusion-Setup-0.7.3-windows-amd64.exe](https://mamahug-1256157831.cos.ap-guangzhou.myqcloud.com/linkfusion/releases/v0.7.3/LinkFusion-Setup-0.7.3-windows-amd64.exe) | 32 MB |
+| Windows 11 ARM（骁龙笔记本等） | [LinkFusion-Setup-0.7.3-windows-arm64.exe](https://mamahug-1256157831.cos.ap-guangzhou.myqcloud.com/linkfusion/releases/v0.7.3/LinkFusion-Setup-0.7.3-windows-arm64.exe) | 29 MB |
 
 不确定 Windows 选哪个就选 x64。SHA-256 校验值：
 
 ```
-8c9040541cd943fb9a2e48742f661e147e29937b52af62b5323f150d2b083d75  LinkFusion-0.7.2.pkg
-5db30b51c768e486c6f723e073bcc942fa49c3f388efeeb9a25efac59dd8f1e5  LinkFusion-Setup-0.7.2-windows-amd64.exe
-f04967fb60c39183c941908b5bf127ba9317af41efc446fb30ea6c3b560a5c60  LinkFusion-Setup-0.7.2-windows-arm64.exe
+be0089147931184d628441be467c162df11678e2426989c69b5454501bbf904a  LinkFusion-0.7.3.pkg
+1e61faa8aae24fd399de8a2e94a4d565cdd009e39a4b332c507edba29a40bccb  LinkFusion-Setup-0.7.3-windows-amd64.exe
+d8b14f1997e0b4e870f87c5c7ad3f5911dfe21734050177e230d8acc6983f14a  LinkFusion-Setup-0.7.3-windows-arm64.exe
 ```
 
 ### 三步用起来（以让 Steam 下载更快为例）
@@ -77,7 +77,7 @@ f04967fb60c39183c941908b5bf127ba9317af41efc446fb30ea6c3b560a5c60  LinkFusion-Set
 
 ## 安装与卸载
 
-**Mac**：双击 `LinkFusion-0.7.2.pkg`（没有 Apple 开发者签名：第一次要在 Finder 里右键 → 打开，或在“系统设置 → 隐私与安全性”里点“仍要打开”）。它会：
+**Mac**：双击 `LinkFusion-0.7.3.pkg`（没有 Apple 开发者签名：第一次要在 Finder 里右键 → 打开，或在“系统设置 → 隐私与安全性”里点“仍要打开”）。它会：
 
 - 把 `LinkFusion.app` 装到“应用程序”，命令行工具在 app 里（`Contents/Helpers/linkfusion`），并在 `/usr/local/bin` 存在时链接为 `linkfusion`；
 - 写入默认配置 `/Library/Application Support/LinkFusion/config.json`（已有的保留），装好并启动后台服务（`/Library/LaunchDaemons/com.linkfusion.daemon.plist`）；
@@ -85,7 +85,7 @@ f04967fb60c39183c941908b5bf127ba9317af41efc446fb30ea6c3b560a5c60  LinkFusion-Set
 
 卸载：`sudo linkfusion uninstall`（没有链接时用 `sudo /Applications/LinkFusion.app/Contents/Helpers/linkfusion uninstall`）。
 
-**Windows**：双击 `LinkFusion-Setup-0.7.2-windows-amd64.exe`（ARM 电脑用 `-arm64`），它会弹出管理员确认，然后：
+**Windows**：双击 `LinkFusion-Setup-0.7.3-windows-amd64.exe`（ARM 电脑用 `-arm64`），它会弹出管理员确认，然后：
 
 - 把界面 `LinkFusion.exe`、命令行 `linkfusion-cli.exe` 和 Wintun 官方签名的 `wintun.dll` 装到 `C:\Program Files\LinkFusion`；
 - 写入默认配置 `%ProgramData%\LinkFusion\config.json`，装好并启动 LinkFusion 服务；
