@@ -147,7 +147,15 @@ func (b *backend) handler(assets http.Handler) http.Handler {
 		json.NewEncoder(w).Encode(map[string]string{"path": path})
 	})
 	mux.HandleFunc("POST /app/speedtest", func(w http.ResponseWriter, r *http.Request) {
-		res, err := b.speedTest(r.Context(), 12*time.Second)
+		// The page says which language it shows; without that, the system's.
+		zh := zhUI()
+		switch r.URL.Query().Get("lang") {
+		case "zh":
+			zh = true
+		case "en":
+			zh = false
+		}
+		res, err := b.speedTest(r.Context(), 12*time.Second, zh)
 		w.Header().Set("Content-Type", "application/json")
 		if err != nil {
 			w.WriteHeader(http.StatusInternalServerError)

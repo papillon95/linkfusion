@@ -410,3 +410,6 @@ a.quick-card:hover { border-color: color-mix(in srgb, var(--accent) 45%, var(--l
 @media (max-width: 960px) { .example, .quick { grid-template-columns: 1fr; } }
 
 .update-bar .actions { margin-top: 10px; }
+
+/* English labels are longer */
+html[lang="en"] .form .row > label { width: 170px; }

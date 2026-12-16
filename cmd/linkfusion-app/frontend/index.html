@@ -34,17 +34,17 @@
     <div class="drag"></div>
     <div class="brand">
       <span class="logo-tile"><svg viewBox="0 0 24 24" class="logo" aria-hidden="true"><path d="M4 6.5 13 12M4 12h9M4 17.5 13 12M13 12h7"/></svg></span>
-      <span>LinkFusion<small>多网聚合</small></span>
+      <span>LinkFusion<small data-i18n="brand.sub">多网聚合</small></span>
     </div>
-    <a href="#home" data-page="home" class="nav"><svg><use href="#i-bolt"/></svg>加速</a>
-    <a href="#steam" data-page="steam" class="nav"><svg><use href="#i-steam"/></svg>示例：Steam 下载</a>
-    <a href="#guide" data-page="guide" class="nav"><svg><use href="#i-guide"/></svg>使用指南</a>
-    <div class="side-label">高级</div>
-    <a href="#advanced" data-page="advanced" class="nav sub"><svg><use href="#i-home"/></svg>线路与接入</a>
-    <a href="#conns" data-page="conns" class="nav sub"><svg><use href="#i-conns"/></svg>连接</a>
-    <a href="#rules" data-page="rules" class="nav sub"><svg><use href="#i-rules"/></svg>分流规则</a>
-    <a href="#doctor" data-page="doctor" class="nav sub"><svg><use href="#i-doctor"/></svg>网络体检</a>
-    <a href="#settings" data-page="settings" class="nav sub"><svg><use href="#i-settings"/></svg>设置</a>
+    <a href="#home" data-page="home" class="nav" data-i18n="nav.home"><svg><use href="#i-bolt"/></svg>加速</a>
+    <a href="#steam" data-page="steam" class="nav" data-i18n="nav.steam"><svg><use href="#i-steam"/></svg>示例：Steam 下载</a>
+    <a href="#guide" data-page="guide" class="nav" data-i18n="nav.guide"><svg><use href="#i-guide"/></svg>使用指南</a>
+    <div class="side-label" data-i18n="nav.advanced.group">高级</div>
+    <a href="#advanced" data-page="advanced" class="nav sub" data-i18n="nav.advanced"><svg><use href="#i-home"/></svg>线路与接入</a>
+    <a href="#conns" data-page="conns" class="nav sub" data-i18n="nav.conns"><svg><use href="#i-conns"/></svg>连接</a>
+    <a href="#rules" data-page="rules" class="nav sub" data-i18n="nav.rules"><svg><use href="#i-rules"/></svg>分流规则</a>
+    <a href="#doctor" data-page="doctor" class="nav sub" data-i18n="nav.doctor"><svg><use href="#i-doctor"/></svg>网络体检</a>
+    <a href="#settings" data-page="settings" class="nav sub" data-i18n="nav.settings"><svg><use href="#i-settings"/></svg>设置</a>
     <div class="side-foot">
       <div id="mode" class="mode-chip"></div>
       <div id="ver" class="muted small"></div>
@@ -61,13 +61,13 @@
       <div class="accel">
         <button id="accel-btn" class="accel-btn" aria-describedby="accel-sub">
           <svg class="accel-ic"><use href="#i-bolt"/></svg>
-          <span id="accel-label">开始加速</span>
+          <span id="accel-label" data-i18n="accel.btn.ready">开始加速</span>
         </button>
-        <div id="accel-title" class="accel-title">正在连接…</div>
+        <div id="accel-title" class="accel-title" data-i18n="accel.connecting">正在连接…</div>
         <div id="accel-sub" class="accel-sub"></div>
       </div>
 
-      <div class="nets-head"><h3>你的网络</h3><span id="nets-sum" class="muted small"></span></div>
+      <div class="nets-head"><h3 data-i18n="home.nets">你的网络</h3><span id="nets-sum" class="muted small"></span></div>
       <div id="nets" class="nets"></div>
 
       <div id="tip" class="tip" hidden></div>
@@ -75,125 +75,125 @@
       <div class="quick">
         <a class="quick-card" href="#steam">
           <span class="quick-ic"><svg><use href="#i-steam"/></svg></span>
-          <span><b>示例：让 Steam 下载更快</b><small>一步步带你做，每一步自动检查</small></span>
+          <span><b data-i18n="steam.title">示例：让 Steam 下载更快</b><small data-i18n="home.quick.steam">一步步带你做，每一步自动检查</small></span>
         </a>
         <div class="quick-card">
           <span class="quick-ic"><svg><use href="#i-gauge"/></svg></span>
-          <span class="grow"><b>测一下合并速度</b><small id="speed-result">同时用所有网络下载 12 秒，看看能跑多快</small></span>
-          <button id="speed-btn" class="btn">测一下</button>
+          <span class="grow"><b data-i18n="home.quick.speed">测一下合并速度</b><small id="speed-result" data-i18n="home.quick.speedSub">同时用所有网络下载 12 秒，看看能跑多快</small></span>
+          <button id="speed-btn" class="btn" data-i18n="speed.btn">测一下</button>
         </div>
       </div>
     </section>
 
     <!-- 示例：Steam -->
     <section id="page-steam" class="page" hidden>
-      <header class="head"><div><h1>示例：让 Steam 下载更快</h1>
-        <div class="muted">按顺序做下面 4 步。每一步会自动检查你的电脑，变成 <span class="ok-text">✓</span> 就可以做下一步。</div></div></header>
+      <header class="head"><div><h1 data-i18n="steam.title">示例：让 Steam 下载更快</h1>
+        <div class="muted" data-i18n-html="steam.intro">按顺序做下面 4 步。每一步会自动检查你的电脑，变成 <span class="ok-text">✓</span> 就可以做下一步。</div></div></header>
 
       <div class="example">
         <div class="example-text">
-          <b>原理一句话</b>
-          <p>Steam 下载游戏时会同时开很多条连接。LinkFusion 把这些连接分到你的几条网络上一起下，总速度就是几条网络加起来。</p>
+          <b data-i18n="steam.how">原理一句话</b>
+          <p data-i18n="steam.howText">Steam 下载游戏时会同时开很多条连接。LinkFusion 把这些连接分到你的几条网络上一起下，总速度就是几条网络加起来。</p>
         </div>
-        <div class="example-bars" aria-label="示例：宽带 30 MB/s 加手机 15 MB/s 等于 45 MB/s">
-          <div class="ebar"><span class="ebar-label">家里宽带</span><span class="ebar-track"><i style="width:60%"></i></span><span class="ebar-num">30 MB/s</span></div>
-          <div class="ebar"><span class="ebar-label">手机 5G</span><span class="ebar-track"><i class="b2" style="width:30%"></i></span><span class="ebar-num">15 MB/s</span></div>
-          <div class="ebar total"><span class="ebar-label">Steam 实际</span><span class="ebar-track"><i style="width:60%"></i><i class="b2" style="width:30%"></i></span><span class="ebar-num">≈ 45 MB/s</span></div>
-          <div class="muted small">示例数字，实际取决于你的网络</div>
+        <div class="example-bars" aria-label="示例：宽带 30 MB/s 加手机 15 MB/s 等于 45 MB/s" data-i18n-aria-label="steam.bars">
+          <div class="ebar"><span class="ebar-label" data-i18n="steam.bar.home">家里宽带</span><span class="ebar-track"><i style="width:60%"></i></span><span class="ebar-num">30 MB/s</span></div>
+          <div class="ebar"><span class="ebar-label" data-i18n="steam.bar.phone">手机 5G</span><span class="ebar-track"><i class="b2" style="width:30%"></i></span><span class="ebar-num">15 MB/s</span></div>
+          <div class="ebar total"><span class="ebar-label" data-i18n="steam.bar.total">Steam 实际</span><span class="ebar-track"><i style="width:60%"></i><i class="b2" style="width:30%"></i></span><span class="ebar-num">≈ 45 MB/s</span></div>
+          <div class="muted small" data-i18n="steam.bar.note">示例数字，实际取决于你的网络</div>
         </div>
       </div>
 
       <ol class="walk">
         <li class="walk-step" id="w1">
           <span class="walk-mark"></span>
-          <div class="walk-body"><h4>连上两条不同的网络</h4>
-            <p>例如：插着网线的同时连 Wi-Fi；或者用数据线连上手机，打开手机的“个人热点”（iPhone）/“USB 网络共享”（安卓）。</p>
+          <div class="walk-body"><h4 data-i18n="steam.w1">连上两条不同的网络</h4>
+            <p data-i18n="steam.w1Text">例如：插着网线的同时连 Wi-Fi；或者用数据线连上手机，打开手机的“个人热点”（iPhone）/“USB 网络共享”（安卓）。</p>
             <div class="walk-status" id="w1-status"></div></div>
         </li>
         <li class="walk-step" id="w2">
           <span class="walk-mark"></span>
-          <div class="walk-body"><h4>安装 LinkFusion</h4>
+          <div class="walk-body"><h4 data-i18n="steam.w2">安装 LinkFusion</h4>
             <p id="w2-text"></p>
             <div class="walk-status" id="w2-status"></div></div>
         </li>
         <li class="walk-step" id="w3">
           <span class="walk-mark"></span>
-          <div class="walk-body"><h4>打开加速</h4>
-            <p>打开后 Steam 不用做任何设置，它的下载会自动分到所有网络上。</p>
+          <div class="walk-body"><h4 data-i18n="steam.w3">打开加速</h4>
+            <p data-i18n="steam.w3Text">打开后 Steam 不用做任何设置，它的下载会自动分到所有网络上。</p>
             <div class="walk-status" id="w3-status"></div>
-            <button id="w3-btn" class="btn primary"><svg><use href="#i-bolt"/></svg>开始加速</button></div>
+            <button id="w3-btn" class="btn primary" data-i18n="accel.btn.ready"><svg><use href="#i-bolt"/></svg>开始加速</button></div>
         </li>
         <li class="walk-step" id="w4">
           <span class="walk-mark"></span>
-          <div class="walk-body"><h4>在 Steam 里下载，看效果</h4>
-            <p>打开 Steam，下载任意一个游戏（或在库里给已安装的游戏点“更新”）。下面会实时显示每条网络的速度：几条网络都有速度，就说明在叠加。</p>
-            <div class="actions left"><button id="w4-steam" class="btn"><svg><use href="#i-steam"/></svg>打开 Steam 下载页</button>
-              <button id="w4-speed" class="btn ghost">没有 Steam？用测速代替</button></div>
+          <div class="walk-body"><h4 data-i18n="steam.w4">在 Steam 里下载，看效果</h4>
+            <p data-i18n="steam.w4Text">打开 Steam，下载任意一个游戏（或在库里给已安装的游戏点“更新”）。下面会实时显示每条网络的速度：几条网络都有速度，就说明在叠加。</p>
+            <div class="actions left"><button id="w4-steam" class="btn" data-i18n="steam.openSteam"><svg><use href="#i-steam"/></svg>打开 Steam 下载页</button>
+              <button id="w4-speed" class="btn ghost" data-i18n="steam.useSpeed">没有 Steam？用测速代替</button></div>
             <div id="w4-result" class="muted small"></div>
             <div class="live" id="live"></div></div>
         </li>
       </ol>
 
       <div class="card faq">
-        <h2>速度没变快？</h2>
-        <details><summary>两条网络其实是同一条宽带</summary><p>网线和 Wi-Fi 如果接的是同一个路由器，背后还是同一条宽带，速度不会叠加。换成真正不同的线路，例如宽带 + 手机流量。</p></details>
-        <details><summary>Steam 的下载服务器限速了</summary><p>在 Steam 的“设置 → 下载 → 下载地区”换一个近一点的地区再试。</p></details>
-        <details><summary>只有一条网络在跑</summary><p>到“高级 → 网络体检”点“开始体检”，看看另一条网络是不是不通或者“网卡绑定没生效”。</p></details>
-        <details><summary>手机流量用得太快</summary><p>到“高级 → 线路与接入”，把手机那条线路的权重调小（例如 0.3），它就只分到少量连接；或者关掉它的开关。</p></details>
+        <h2 data-i18n="steam.faq">速度没变快？</h2>
+        <details><summary data-i18n="steam.faq1">两条网络其实是同一条宽带</summary><p data-i18n="steam.faq1a">网线和 Wi-Fi 如果接的是同一个路由器，背后还是同一条宽带，速度不会叠加。换成真正不同的线路，例如宽带 + 手机流量。</p></details>
+        <details><summary data-i18n="steam.faq2">Steam 的下载服务器限速了</summary><p data-i18n="steam.faq2a">在 Steam 的“设置 → 下载 → 下载地区”换一个近一点的地区再试。</p></details>
+        <details><summary data-i18n="steam.faq3">只有一条网络在跑</summary><p data-i18n="steam.faq3a">到“高级 → 网络体检”点“开始体检”，看看另一条网络是不是不通或者“网卡绑定没生效”。</p></details>
+        <details><summary data-i18n="steam.faq4">手机流量用得太快</summary><p data-i18n="steam.faq4a">到“高级 → 线路与接入”，把手机那条线路的权重调小（例如 0.3），它就只分到少量连接；或者关掉它的开关。</p></details>
       </div>
     </section>
 
     <!-- 线路与接入（高级） -->
     <section id="page-advanced" class="page" hidden>
-      <header class="head"><div><h1>线路与接入</h1><div class="muted">每条线路的详细数据，以及三种让程序走聚合的方式。普通使用只需要首页的“加速”按钮。</div></div></header>
+      <header class="head"><div><h1 data-i18n="nav.advanced">线路与接入</h1><div class="muted" data-i18n="adv.intro">每条线路的详细数据，以及三种让程序走聚合的方式。普通使用只需要首页的“加速”按钮。</div></div></header>
       <div class="hero">
         <div class="hero-main">
-          <div id="state" class="state"><span class="dot"></span><span id="state-text">连接中…</span></div>
+          <div id="state" class="state"><span class="dot"></span><span id="state-text" data-i18n="adv.connecting">连接中…</span></div>
           <div class="speeds">
-            <div class="speed"><svg class="ic down"><use href="#i-down"/></svg><span id="t-rx" class="speed-num">–</span><span class="speed-label">下载</span></div>
-            <div class="speed"><svg class="ic up"><use href="#i-up"/></svg><span id="t-tx" class="speed-num small-num">–</span><span class="speed-label">上传</span></div>
+            <div class="speed"><svg class="ic down"><use href="#i-down"/></svg><span id="t-rx" class="speed-num">–</span><span class="speed-label" data-i18n="adv.download">下载</span></div>
+            <div class="speed"><svg class="ic up"><use href="#i-up"/></svg><span id="t-tx" class="speed-num small-num">–</span><span class="speed-label" data-i18n="adv.upload">上传</span></div>
           </div>
-          <div class="hero-meta"><span>连接 <b id="t-conns">–</b></span><span>累计下载 <b id="t-total">–</b></span><span id="hero-links"></span></div>
+          <div class="hero-meta"><span data-i18n="adv.metaConns">连接 <b id="t-conns">–</b></span><span data-i18n="adv.metaTotal">累计下载 <b id="t-total">–</b></span><span id="hero-links"></span></div>
         </div>
         <div class="hero-side">
-          <button id="toggle" class="btn primary big">开启聚合</button>
+          <button id="toggle" class="btn primary big" data-i18n="agg.start">开启聚合</button>
         </div>
       </div>
 
-      <h3 class="section">让程序走聚合 <span class="muted">选一种方式打开；可以同时开</span></h3>
+      <h3 class="section" data-i18n="adv.modes">让程序走聚合 <span class="muted" data-i18n="adv.modesSub">选一种方式打开；可以同时开</span></h3>
       <div class="modes">
         <div class="mode-card" id="mc-sysproxy">
           <div class="mode-top"><span class="mode-ic"><svg><use href="#i-globe"/></svg></span>
-            <input type="checkbox" id="sysproxy" class="switch" aria-label="接管系统代理"></div>
-          <h4>接管系统代理</h4>
-          <p>浏览器、网盘、大多数下载工具自动走聚合。日常使用推荐这个。</p>
+            <input type="checkbox" id="sysproxy" class="switch" aria-label="接管系统代理" data-i18n-aria-label="mode.sysproxy"></div>
+          <h4 data-i18n="mode.sysproxy">接管系统代理</h4>
+          <p data-i18n="mode.sysproxyText">浏览器、网盘、大多数下载工具自动走聚合。日常使用推荐这个。</p>
           <div class="mode-note" id="mn-sysproxy"></div>
         </div>
         <div class="mode-card" id="mc-tun">
           <div class="mode-top"><span class="mode-ic"><svg><use href="#i-chip"/></svg></span>
-            <input type="checkbox" id="tunmode" class="switch" aria-label="虚拟网卡模式"></div>
-          <h4>虚拟网卡模式</h4>
-          <p>接管所有程序，包括不认代理的游戏、命令行和 Steam 等。</p>
+            <input type="checkbox" id="tunmode" class="switch" aria-label="虚拟网卡模式" data-i18n-aria-label="mode.tun"></div>
+          <h4 data-i18n="mode.tun">虚拟网卡模式</h4>
+          <p data-i18n="mode.tunText">接管所有程序，包括不认代理的游戏、命令行和 Steam 等。</p>
           <div class="mode-note" id="mn-tun"></div>
         </div>
         <div class="mode-card" id="mc-manual">
           <div class="mode-top"><span class="mode-ic"><svg><use href="#i-plug"/></svg></span></div>
-          <h4>手动设置代理</h4>
-          <p>在下载工具、浏览器插件里填下面的地址；用 Clash 的看<a href="#doctor">体检页的 Clash 联动</a>。</p>
+          <h4 data-i18n="mode.manual">手动设置代理</h4>
+          <p data-i18n-html="mode.manualText">在下载工具、浏览器插件里填下面的地址；用 Clash 的看<a href="#doctor">体检页的 Clash 联动</a>。</p>
           <div id="ports" class="ports"></div>
         </div>
       </div>
 
       <div class="card">
-        <div class="card-head"><h2>下载速度 · 最近 10 分钟</h2><div id="legend" class="legend"></div></div>
+        <div class="card-head"><h2 data-i18n="adv.chart">下载速度 · 最近 10 分钟</h2><div id="legend" class="legend"></div></div>
         <canvas id="chart" height="180"></canvas>
       </div>
 
       <div class="card flush">
-        <div class="card-head pad"><h2>线路</h2><span class="muted small">关掉开关的网卡不参与聚合；权重越大分到的连接越多</span></div>
+        <div class="card-head pad"><h2 data-i18n="adv.links">线路</h2><span class="muted small" data-i18n="adv.linksSub">关掉开关的网卡不参与聚合；权重越大分到的连接越多</span></div>
         <div class="table-wrap">
         <table class="grid">
-          <thead><tr><th>参与</th><th>网卡</th><th>状态</th><th>地址</th><th class="num">下载</th><th class="num">上传</th><th class="num">连接</th><th class="num">延迟</th><th class="num">实测能力</th><th class="num">权重</th></tr></thead>
+          <thead><tr><th data-i18n="adv.th.use">参与</th><th data-i18n="adv.th.iface">网卡</th><th data-i18n="adv.th.state">状态</th><th data-i18n="adv.th.addr">地址</th><th class="num" data-i18n="adv.download">下载</th><th class="num" data-i18n="adv.upload">上传</th><th class="num" data-i18n="adv.th.conns">连接</th><th class="num" data-i18n="th.latency">延迟</th><th class="num" data-i18n="adv.th.capacity">实测能力</th><th class="num" data-i18n="adv.th.weight">权重</th></tr></thead>
           <tbody id="links"></tbody>
         </table>
         </div>
@@ -203,163 +203,166 @@
     <!-- 连接 -->
     <section id="page-conns" class="page" hidden>
       <header class="head">
-        <div><h1>连接</h1><div class="muted" id="conn-count"></div></div>
+        <div><h1 data-i18n="nav.conns">连接</h1><div class="muted" id="conn-count"></div></div>
         <div class="actions">
-          <input id="conn-search" class="input" placeholder="搜索程序或目标">
-          <select id="conn-link" class="input"><option value="">全部线路</option></select>
+          <input id="conn-search" class="input" placeholder="搜索程序或目标" data-i18n-placeholder="conns.search">
+          <select id="conn-link" class="input"><option value="" data-i18n="conns.allLinks">全部线路</option></select>
         </div>
       </header>
       <div class="card flush">
         <table class="grid">
-          <thead><tr><th>程序</th><th>目标</th><th>线路</th><th>命中规则</th><th class="num">时长</th><th class="num">下载速率</th><th class="num">上传速率</th><th class="num">已下载</th></tr></thead>
+          <thead><tr><th data-i18n="conns.th.process">程序</th><th data-i18n="conns.th.target">目标</th><th data-i18n="th.link">线路</th><th data-i18n="conns.th.rule">命中规则</th><th class="num" data-i18n="conns.th.dur">时长</th><th class="num" data-i18n="conns.th.rx">下载速率</th><th class="num" data-i18n="conns.th.tx">上传速率</th><th class="num" data-i18n="conns.th.bytes">已下载</th></tr></thead>
           <tbody id="conns"></tbody>
         </table>
-        <div id="conns-empty" class="empty" hidden>没有正在进行的连接</div>
+        <div id="conns-empty" class="empty" hidden data-i18n="conns.empty">没有正在进行的连接</div>
       </div>
     </section>
 
     <!-- 规则 -->
     <section id="page-rules" class="page" hidden>
       <header class="head">
-        <div><h1>分流规则</h1><div class="muted">从上到下匹配，第一条命中的生效；都不命中就聚合。拖动左侧把手可调整顺序。</div></div>
+        <div><h1 data-i18n="nav.rules">分流规则</h1><div class="muted" data-i18n="rules.intro">从上到下匹配，第一条命中的生效；都不命中就聚合。拖动左侧把手可调整顺序。</div></div>
         <div class="actions">
-          <button id="rules-io" class="btn">导入 / 导出</button>
-          <button id="rule-add" class="btn">添加规则</button>
-          <button id="rules-save" class="btn primary" disabled>保存</button>
+          <button id="rules-io" class="btn" data-i18n="rules.io">导入 / 导出</button>
+          <button id="rule-add" class="btn" data-i18n="rules.add">添加规则</button>
+          <button id="rules-save" class="btn primary" disabled data-i18n="common.save">保存</button>
         </div>
       </header>
       <div class="card flush">
         <table class="grid rules">
-          <thead><tr><th></th><th>匹配方式</th><th>值</th><th>动作</th><th></th></tr></thead>
+          <thead><tr><th></th><th data-i18n="rules.th.kind">匹配方式</th><th data-i18n="rules.th.value">值</th><th data-i18n="rules.th.action">动作</th><th></th></tr></thead>
           <tbody id="rules"></tbody>
         </table>
-        <div id="rules-empty" class="empty" hidden>还没有自定义规则</div>
+        <div id="rules-empty" class="empty" hidden data-i18n="rules.empty">还没有自定义规则</div>
       </div>
       <div class="card">
         <label class="switch-row"><input type="checkbox" id="builtin" class="switch">
-          <span>使用内置规则（排在自定义规则之后）：局域网直连；Zoom、Teams、飞书、钉钉、腾讯会议等会议软件直连；Clash、v2rayN、UU、迅游等代理和加速器直连</span></label>
+          <span data-i18n="rules.builtin">使用内置规则（排在自定义规则之后）：局域网直连；Zoom、Teams、飞书、钉钉、腾讯会议等会议软件直连；Clash、v2rayN、UU、迅游等代理和加速器直连</span></label>
       </div>
     </section>
 
     <!-- 体检 -->
     <section id="page-doctor" class="page" hidden>
       <header class="head">
-        <div><h1>网络体检</h1><div class="muted" id="doc-sub">逐条线路测延迟、丢包、抖动、DNS、网关，并验证流量确实从指定网卡出去</div></div>
+        <div><h1 data-i18n="nav.doctor">网络体检</h1><div class="muted" id="doc-sub" data-i18n="doc.sub">逐条线路测延迟、丢包、抖动、DNS、网关，并验证流量确实从指定网卡出去</div></div>
         <div class="actions">
-          <label class="switch-row" title="每条线路下载约 2 MB，核对网卡计数，确认绑定生效。关掉后体检只需几秒。"><span>测试网卡绑定</span>
+          <label class="switch-row" title="每条线路下载约 2 MB，核对网卡计数，确认绑定生效。关掉后体检只需几秒。" data-i18n-title="doc.bindTitle"><span data-i18n="doc.bind">测试网卡绑定</span>
             <input type="checkbox" id="doc-bind" class="switch" checked></label>
-          <button id="doc-run" class="btn primary">开始体检</button>
+          <button id="doc-run" class="btn primary" data-i18n="doc.run">开始体检</button>
         </div>
       </header>
       <div id="doc-verdict" class="verdict" hidden></div>
       <div class="card flush">
         <table class="grid">
-          <thead><tr><th>线路</th><th>结论</th><th class="num">延迟</th><th class="num">丢包</th><th class="num">抖动</th><th>DNS</th><th>网关</th><th>出口 IP</th><th>网卡绑定</th></tr></thead>
+          <thead><tr><th data-i18n="th.link">线路</th><th data-i18n="doc.th.verdict">结论</th><th class="num" data-i18n="th.latency">延迟</th><th class="num" data-i18n="doc.th.loss">丢包</th><th class="num" data-i18n="doc.th.jitter">抖动</th><th>DNS</th><th data-i18n="doc.th.gateway">网关</th><th data-i18n="doc.th.exit">出口 IP</th><th data-i18n="doc.th.bind">网卡绑定</th></tr></thead>
           <tbody id="doc-links"></tbody>
         </table>
-        <div id="doc-empty" class="empty">点“开始体检”检查每条线路</div>
+        <div id="doc-empty" class="empty" data-i18n="doc.empty">点“开始体检”检查每条线路</div>
       </div>
-      <div id="doc-issues" class="card" hidden><h2>发现的问题</h2><ul id="doc-issue-list" class="issues"></ul></div>
+      <div id="doc-issues" class="card" hidden><h2 data-i18n="doc.issues">发现的问题</h2><ul id="doc-issue-list" class="issues"></ul></div>
 
       <div class="card">
-        <div class="card-head"><h2>诊断报告</h2>
-          <div class="actions"><button id="rep-reveal" class="btn" hidden>在文件夹中显示</button><button id="rep-make" class="btn">一键生成</button></div></div>
-        <p class="muted small">打包体检结果、网卡/路由/DNS/代理设置、配置文件和服务日志，保存到桌面，出问题时发给维护的同事。不包含访问过哪些网站；包含本机 IP 地址和网卡名。</p>
+        <div class="card-head"><h2 data-i18n="doc.report">诊断报告</h2>
+          <div class="actions"><button id="rep-reveal" class="btn" hidden data-i18n="doc.reveal">在文件夹中显示</button><button id="rep-make" class="btn" data-i18n="doc.make">一键生成</button></div></div>
+        <p class="muted small" data-i18n="doc.reportText">打包体检结果、网卡/路由/DNS/代理设置、配置文件和服务日志，保存到桌面，出问题时发给维护的同事。不包含访问过哪些网站；包含本机 IP 地址和网卡名。</p>
         <div id="rep-path" class="mono small"></div>
       </div>
 
       <div class="card">
-        <div class="card-head"><h2>Clash / Mihomo 联动</h2>
-          <div class="actions"><button id="clash-copy" class="btn">复制</button></div></div>
-        <p class="muted small">让 Clash 连代理节点的流量经过 LinkFusion，多条网络一起用。把下面的内容按注释加进 Clash 配置（需要 Mihomo / Clash Meta 内核）。</p>
+        <div class="card-head"><h2 data-i18n="doc.clash">Clash / Mihomo 联动</h2>
+          <div class="actions"><button id="clash-copy" class="btn" data-i18n="common.copy">复制</button></div></div>
+        <p class="muted small" data-i18n="doc.clashText">让 Clash 连代理节点的流量经过 LinkFusion，多条网络一起用。把下面的内容按注释加进 Clash 配置（需要 Mihomo / Clash Meta 内核）。</p>
         <textarea id="clash-text" class="input mono" rows="12" readonly></textarea>
       </div>
     </section>
 
     <!-- 使用指南 -->
     <section id="page-guide" class="page" hidden>
-      <header class="head"><div><h1>使用指南</h1><div class="muted">LinkFusion 把有线、Wi-Fi、手机热点等多条网络同时用起来：每个新连接分到一条线路，多个连接一起跑时速度叠加。</div></div></header>
+      <header class="head"><div><h1 data-i18n="nav.guide">使用指南</h1><div class="muted" data-i18n="guide.intro">LinkFusion 把有线、Wi-Fi、手机热点等多条网络同时用起来：每个新连接分到一条线路，多个连接一起跑时速度叠加。</div></div></header>
 
       <div class="steps">
-        <div class="step"><span class="step-n">1</span><div><h4>接上两条以上网络</h4><p>例如插网线的同时连着 Wi-Fi，或者再接一个手机 USB 共享 / 热点。首页“线路”里能看到每一条，状态为“正常”才会参与。</p></div></div>
-        <div class="step"><span class="step-n">2</span><div><h4>安装 LinkFusion</h4><p>Mac 双击 .pkg 安装包，Windows 双击 LinkFusion-Setup.exe。装好后开机自动运行。</p></div></div>
-        <div class="step"><span class="step-n">3</span><div><h4>点“开始加速”</h4><p>首页中间的大按钮。打开后 Steam、浏览器、游戏等所有程序都会同时用多条网络，程序里什么都不用设置。</p></div></div>
-        <div class="step"><span class="step-n">4</span><div><h4>看效果</h4><p>首页点“测一下”看合并速度；或者照着“示例：Steam 下载”做一遍，下载时能看到每条网络各跑了多少。</p></div></div>
+        <div class="step"><span class="step-n">1</span><div><h4 data-i18n="guide.s1">接上两条以上网络</h4><p data-i18n="guide.s1Text">例如插网线的同时连着 Wi-Fi，或者再接一个手机 USB 共享 / 热点。首页“线路”里能看到每一条，状态为“正常”才会参与。</p></div></div>
+        <div class="step"><span class="step-n">2</span><div><h4 data-i18n="steam.w2">安装 LinkFusion</h4><p data-i18n="guide.s2Text">Mac 双击 .pkg 安装包，Windows 双击 LinkFusion-Setup.exe。装好后开机自动运行。</p></div></div>
+        <div class="step"><span class="step-n">3</span><div><h4 data-i18n="guide.s3">点“开始加速”</h4><p data-i18n="guide.s3Text">首页中间的大按钮。打开后 Steam、浏览器、游戏等所有程序都会同时用多条网络，程序里什么都不用设置。</p></div></div>
+        <div class="step"><span class="step-n">4</span><div><h4 data-i18n="guide.s4">看效果</h4><p data-i18n="guide.s4Text">首页点“测一下”看合并速度；或者照着“示例：Steam 下载”做一遍，下载时能看到每条网络各跑了多少。</p></div></div>
       </div>
 
       <div class="card">
-        <h2>高级：三种接入方式</h2>
-        <p class="muted small">首页的“开始加速”就是“虚拟网卡模式”，一般用它就够了。另外两种在“高级 → 线路与接入”里。</p>
+        <h2 data-i18n="guide.modes">高级：三种接入方式</h2>
+        <p class="muted small" data-i18n="guide.modesText">首页的“开始加速”就是“虚拟网卡模式”，一般用它就够了。另外两种在“高级 → 线路与接入”里。</p>
         <table class="grid guide-table">
-          <thead><tr><th>方式</th><th>哪些程序会走聚合</th><th>要求</th></tr></thead>
+          <thead><tr><th data-i18n="guide.th.mode">方式</th><th data-i18n="guide.th.apps">哪些程序会走聚合</th><th data-i18n="guide.th.req">要求</th></tr></thead>
           <tbody>
-            <tr><td><b>接管系统代理</b></td><td>浏览器、网盘、大多数下载工具和办公软件</td><td id="g-sysproxy"></td></tr>
-            <tr><td><b>虚拟网卡模式</b></td><td>所有程序，包括游戏、命令行工具、不认代理的软件</td><td id="g-tun"></td></tr>
-            <tr><td><b>手动设置代理</b></td><td>你手动填了代理地址的程序（如 IDM、qBittorrent、Clash）</td><td>无</td></tr>
+            <tr><td><b data-i18n="mode.sysproxy">接管系统代理</b></td><td data-i18n="guide.sysproxyApps">浏览器、网盘、大多数下载工具和办公软件</td><td id="g-sysproxy"></td></tr>
+            <tr><td><b data-i18n="mode.tun">虚拟网卡模式</b></td><td data-i18n="guide.tunApps">所有程序，包括游戏、命令行工具、不认代理的软件</td><td id="g-tun"></td></tr>
+            <tr><td><b data-i18n="mode.manual">手动设置代理</b></td><td data-i18n="guide.manualApps">你手动填了代理地址的程序（如 IDM、qBittorrent、Clash）</td><td data-i18n="common.none">无</td></tr>
           </tbody>
         </table>
       </div>
 
       <div class="card faq">
-        <h2>常见问题</h2>
-        <details><summary>为什么单个下载没变快？</summary><p>一个连接只能走一条线路。多线程下载、同时下载多个文件、网页同时加载多个资源时，才会把速度叠加起来。</p></details>
-        <details><summary>某个网站总要求重新登录 / 提示异地？</summary><p>有些网站要求同一账号的请求来自同一个 IP。在“分流规则”里给它加一条“直连”，或在“设置”里打开“同一网站固定线路”。</p></details>
-        <details><summary>视频会议、游戏卡顿？</summary><p>内置规则已让 Zoom、Teams、飞书、钉钉、腾讯会议等直连。其他对延迟敏感的程序，可以在“分流规则”里按程序名设为“直连”。</p></details>
-        <details><summary>和 Clash / 其他 VPN 一起用？</summary><p>不要同时开 Clash 的 TUN 和 LinkFusion 的虚拟网卡模式。推荐做法：Clash 照常用，在 Clash 配置里让节点经过 LinkFusion，配置在“网络体检”页下方一键生成。</p></details>
-        <details><summary>出问题了怎么办？</summary><p>先跑一次“网络体检”，看哪条线路有问题。还解决不了，点体检页的“一键生成”诊断报告，把桌面上的 zip 发给维护的同事。</p></details>
-        <details><summary>怎么卸载？</summary><p id="g-uninstall"></p></details>
+        <h2 data-i18n="guide.faq">常见问题</h2>
+        <details><summary data-i18n="guide.faq1">为什么单个下载没变快？</summary><p data-i18n="guide.faq1a">一个连接只能走一条线路。多线程下载、同时下载多个文件、网页同时加载多个资源时，才会把速度叠加起来。</p></details>
+        <details><summary data-i18n="guide.faq2">某个网站总要求重新登录 / 提示异地？</summary><p data-i18n="guide.faq2a">有些网站要求同一账号的请求来自同一个 IP。在“分流规则”里给它加一条“直连”，或在“设置”里打开“同一网站固定线路”。</p></details>
+        <details><summary data-i18n="guide.faq3">视频会议、游戏卡顿？</summary><p data-i18n="guide.faq3a">内置规则已让 Zoom、Teams、飞书、钉钉、腾讯会议等直连。其他对延迟敏感的程序，可以在“分流规则”里按程序名设为“直连”。</p></details>
+        <details><summary data-i18n="guide.faq4">和 Clash / 其他 VPN 一起用？</summary><p data-i18n="guide.faq4a">不要同时开 Clash 的 TUN 和 LinkFusion 的虚拟网卡模式。推荐做法：Clash 照常用，在 Clash 配置里让节点经过 LinkFusion，配置在“网络体检”页下方一键生成。</p></details>
+        <details><summary data-i18n="guide.faq5">出问题了怎么办？</summary><p data-i18n="guide.faq5a">先跑一次“网络体检”，看哪条线路有问题。还解决不了，点体检页的“一键生成”诊断报告，把桌面上的 zip 发给维护的同事。</p></details>
+        <details><summary data-i18n="guide.faq6">怎么卸载？</summary><p id="g-uninstall"></p></details>
       </div>
     </section>
 
     <!-- 设置 -->
     <section id="page-settings" class="page" hidden>
       <header class="head">
-        <div><h1>设置</h1><div class="muted">端口、网卡和 DNS 的修改会让聚合重启一次，已有连接不受影响</div></div>
-        <div class="actions"><button id="settings-save" class="btn primary" disabled>保存</button></div>
+        <div><h1 data-i18n="nav.settings">设置</h1><div class="muted" data-i18n="set.intro">端口、网卡和 DNS 的修改会让聚合重启一次，已有连接不受影响</div></div>
+        <div class="actions"><button id="settings-save" class="btn primary" disabled data-i18n="common.save">保存</button></div>
       </header>
       <div class="card form">
-        <h2>代理端口</h2>
-        <div class="row"><label>SOCKS5</label><input id="s-socks" class="input" placeholder="127.0.0.1:10800（留空关闭）"></div>
-        <div class="row"><label>HTTP</label><input id="s-http" class="input" placeholder="127.0.0.1:10801（留空关闭）"></div>
-        <div class="row"><label>系统代理例外</label><textarea id="s-bypass" class="input" rows="3" placeholder="每行一个，如 *.local"></textarea></div>
+        <h2 data-i18n="set.ports">代理端口</h2>
+        <div class="row"><label>SOCKS5</label><input id="s-socks" class="input" placeholder="127.0.0.1:10800（留空关闭）" data-i18n-placeholder="set.socksPh"></div>
+        <div class="row"><label>HTTP</label><input id="s-http" class="input" placeholder="127.0.0.1:10801（留空关闭）" data-i18n-placeholder="set.httpPh"></div>
+        <div class="row"><label data-i18n="set.bypass">系统代理例外</label><textarea id="s-bypass" class="input" rows="3" placeholder="每行一个，如 *.local" data-i18n-placeholder="set.bypassPh"></textarea></div>
       </div>
       <div class="card form">
-        <h2>调度</h2>
-        <div class="row"><label>按实测速度分配</label><input type="checkbox" id="s-adaptive" class="switch"><span class="hint">快的线路分到更多连接</span></div>
-        <div class="row"><label>同一网站固定线路</label><input id="s-sticky" class="input short" type="number" min="0" step="1"><span class="hint">秒，0 表示关闭。会让多线程下载无法分流，建议只在网站频繁要求重新登录时开启</span></div>
+        <h2 data-i18n="set.sched">调度</h2>
+        <div class="row"><label data-i18n="set.adaptive">按实测速度分配</label><input type="checkbox" id="s-adaptive" class="switch"><span class="hint" data-i18n="set.adaptiveHint">快的线路分到更多连接</span></div>
+        <div class="row"><label data-i18n="set.sticky">同一网站固定线路</label><input id="s-sticky" class="input short" type="number" min="0" step="1"><span class="hint" data-i18n="set.stickyHint">秒，0 表示关闭。会让多线程下载无法分流，建议只在网站频繁要求重新登录时开启</span></div>
       </div>
       <div class="card form">
         <h2>DNS</h2>
-        <div class="row"><label>解析方式</label>
+        <div class="row"><label data-i18n="set.dnsMode">解析方式</label>
           <select id="s-dns" class="input">
-            <option value="link">每条线路用自己的 DNS（推荐）</option>
-            <option value="doh">每条线路用加密 DNS（DoH）</option>
-            <option value="system">系统 DNS</option>
+            <option value="link" data-i18n="set.dnsLink">每条线路用自己的 DNS（推荐）</option>
+            <option value="doh" data-i18n="set.dnsDoh">每条线路用加密 DNS（DoH）</option>
+            <option value="system" data-i18n="set.dnsSystem">系统 DNS</option>
           </select></div>
-        <div class="row"><label>DoH 地址</label><textarea id="s-doh" class="input" rows="2"></textarea></div>
-        <div class="row"><label>备用 DNS</label><input id="s-fallback" class="input" placeholder="网卡没有 DNS 时使用，逗号分隔"></div>
+        <div class="row"><label data-i18n="set.doh">DoH 地址</label><textarea id="s-doh" class="input" rows="2"></textarea></div>
+        <div class="row"><label data-i18n="set.fallback">备用 DNS</label><input id="s-fallback" class="input" placeholder="网卡没有 DNS 时使用，逗号分隔" data-i18n-placeholder="set.fallbackPh"></div>
       </div>
       <div class="card form">
-        <h2>其他</h2>
-        <div class="row"><label>日志级别</label>
-          <select id="s-log" class="input short"><option value="">普通</option><option value="debug">调试</option><option value="warn">只看警告</option></select></div>
-        <div class="row"><label>配置文件</label><span id="s-path" class="mono small"></span></div>
+        <h2 data-i18n="set.other">其他</h2>
+        <div class="row"><label>语言 / Language</label>
+          <select id="s-lang" class="input short"><option value="" data-i18n="set.langAuto">跟随系统</option><option value="zh">中文</option><option value="en">English</option></select></div>
+        <div class="row"><label data-i18n="set.log">日志级别</label>
+          <select id="s-log" class="input short"><option value="" data-i18n="set.logNormal">普通</option><option value="debug" data-i18n="set.logDebug">调试</option><option value="warn" data-i18n="set.logWarn">只看警告</option></select></div>
+        <div class="row"><label data-i18n="set.path">配置文件</label><span id="s-path" class="mono small"></span></div>
       </div>
     </section>
   </main>
 </div>
 
 <dialog id="io-dialog">
-  <h2>导入 / 导出规则</h2>
-  <p class="muted small">下面是当前规则的 JSON。复制它即可导出；粘贴别的规则后点“导入”会替换当前列表（还需要点保存）。</p>
+  <h2 data-i18n="io.title">导入 / 导出规则</h2>
+  <p class="muted small" data-i18n="io.text">下面是当前规则的 JSON。复制它即可导出；粘贴别的规则后点“导入”会替换当前列表（还需要点保存）。</p>
   <textarea id="io-text" class="input mono" rows="14"></textarea>
   <div class="dialog-actions">
-    <button class="btn" value="cancel" formmethod="dialog" id="io-cancel">关闭</button>
-    <button class="btn primary" id="io-import">导入</button>
+    <button class="btn" value="cancel" formmethod="dialog" id="io-cancel" data-i18n="io.close">关闭</button>
+    <button class="btn primary" id="io-import" data-i18n="io.import">导入</button>
   </div>
 </dialog>
 
 <div id="toast" class="toast" hidden></div>
+<script src="i18n.js"></script>
 <script src="app.js"></script>
 </body>
 </html>

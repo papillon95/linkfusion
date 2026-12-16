@@ -37,9 +37,9 @@ function bytes(n) {
 const rate = (n) => bytes(n || 0) + "/s";
 function dur(ms) {
   const s = Math.max(0, Math.floor(ms / 1000));
-  if (s < 60) return s + " 秒";
-  if (s < 3600) return Math.floor(s / 60) + " 分 " + (s % 60) + " 秒";
-  return Math.floor(s / 3600) + " 小时 " + Math.floor((s % 3600) / 60) + " 分";
+  if (s < 60) return t("dur.s", { s });
+  if (s < 3600) return t("dur.ms", { m: Math.floor(s / 60), s: s % 60 });
+  return t("dur.hm", { h: Math.floor(s / 3600), m: Math.floor((s % 3600) / 60) });
 }
 // Go duration string ("1m30s", "500ms", "0s") → seconds
 function parseGoDur(s) {
@@ -53,12 +53,12 @@ function parseGoDur(s) {
 
 let toastTimer;
 function toast(msg, err = false) {
-  const t = $("#toast");
-  t.textContent = msg;
-  t.className = "toast" + (err ? " err" : "");
-  t.hidden = false;
+  const box = $("#toast");
+  box.textContent = msg;
+  box.className = "toast" + (err ? " err" : "");
+  box.hidden = false;
   clearTimeout(toastTimer);
-  toastTimer = setTimeout(() => (t.hidden = true), err ? 6000 : 2200);
+  toastTimer = setTimeout(() => (box.hidden = true), err ? 6000 : 2200);
 }
 
 // ---------- state ----------
@@ -106,14 +106,14 @@ async function loadIfaces() {
   try { S.ifaces = await api("GET", "/v1/interfaces"); } catch { /* keep the last list */ }
 }
 
-async function saveConfig(next, okMsg = "已保存") {
+async function saveConfig(next, okMsg = t("common.saved")) {
   try {
     await api("PUT", "/v1/config", next);
     S.cfg = next;
     toast(okMsg);
     return true;
   } catch (e) {
-    toast("保存失败：" + e.message, true);
+    toast(t("common.saveFailed", { msg: e.message }), true);
     return false;
   }
 }
@@ -124,20 +124,20 @@ const cloneCfg = () => JSON.parse(JSON.stringify(S.cfg));
 // window may not have: say so up front instead of failing on click.
 function caps() {
   const os = S.info.os, mode = S.info.mode;
-  const pkg = os === "windows" ? " LinkFusion-Setup.exe " : " LinkFusion 安装包（.pkg）";
-  const c = { sysproxy: "", tun: "", sysproxyReq: "无", tunReq: "" };
+  const pkg = os === "windows" ? t("caps.pkgWin") : t("caps.pkgMac");
+  const c = { sysproxy: "", tun: "", sysproxyReq: t("common.none"), tunReq: "" };
   if (os === "darwin") {
-    c.sysproxyReq = "Mac 上需要安装后台服务";
-    c.tunReq = "需要安装后台服务";
+    c.sysproxyReq = t("caps.mac.sysproxyReq");
+    c.tunReq = t("caps.mac.tunReq");
     if (mode === "builtin") {
-      c.sysproxy = `需要后台服务：退出本程序，双击${pkg}安装后即可使用`;
+      c.sysproxy = t("caps.mac.needService", { pkg });
       c.tun = c.sysproxy;
     }
   } else if (os === "windows") {
-    c.sysproxyReq = "无（以后台服务运行时不可用，请手动设置）";
-    c.tunReq = "需要安装（LinkFusion-Setup.exe 会装好后台服务）";
-    if (mode === "service") c.sysproxy = "后台服务改不到你的系统代理设置，请用虚拟网卡模式或手动设置";
-    if (mode === "builtin") c.tun = `需要管理员权限：用${pkg}安装后可用`;
+    c.sysproxyReq = t("caps.win.sysproxyReq");
+    c.tunReq = t("caps.win.tunReq");
+    if (mode === "service") c.sysproxy = t("caps.win.serviceNoProxy");
+    if (mode === "builtin") c.tun = t("caps.win.needAdmin", { pkg });
   }
   return c;
 }
@@ -147,20 +147,20 @@ function fillGuide() {
   $("#g-sysproxy").textContent = c.sysproxyReq;
   $("#g-tun").textContent = c.tunReq;
   $("#g-uninstall").textContent = S.info.os === "windows"
-    ? "在“设置 → 应用 → 已安装的应用”里找到 LinkFusion 点卸载。卸载会先还原系统代理、路由和 DNS，再删除程序、服务和设置。"
-    : "在“终端”里运行 sudo linkfusion uninstall。卸载会先还原系统代理、路由和 DNS，再删除程序、后台服务和设置。没有安装、直接打开 app 使用的，退出后把 app 拖到废纸篓即可。";
+    ? t("guide.uninstallWin")
+    : t("guide.uninstallMac");
 }
 
 async function copyText(text) {
   try { await navigator.clipboard.writeText(text); }
   catch {
-    const t = el("textarea", { value: text });
-    document.body.append(t); t.select(); document.execCommand("copy"); t.remove();
+    const ta = el("textarea", { value: text });
+    document.body.append(ta); ta.select(); document.execCommand("copy"); ta.remove();
   }
-  toast("已复制 " + text);
+  toast(t("common.copiedText", { text }));
 }
 
-// ---------- 加速（首页） ----------
+// ---------- 加速（首页） / Boost (home) ----------
 const KIND_ICON = { wifi: "i-wifi", wired: "i-wired", phone: "i-phone", other: "i-net" };
 const labelOf = (name) => (S.ifaces.find((i) => i.name === name) || {}).label || name;
 
@@ -184,10 +184,10 @@ const goodNets = () => netList().filter((n) => n.used && n.healthy);
 
 // What a second network could be, given the one there is.
 function addNetIdeas(kind) {
-  const phone = "用数据线连上手机，打开手机的“个人热点”（iPhone）或“USB 网络共享”（安卓）";
-  if (kind === "wifi") return ["插上网线（电脑没有网口可以用 USB 网卡）", phone];
-  if (kind === "phone") return ["连上 Wi-Fi", "插上网线"];
-  return ["连上 Wi-Fi", phone];
+  const phone = t("idea.phone");
+  if (kind === "wifi") return [t("idea.cableUsb"), phone];
+  if (kind === "phone") return [t("idea.wifi"), t("idea.cable")];
+  return [t("idea.wifi"), phone];
 }
 
 let accelBusy = false;
@@ -207,9 +207,9 @@ async function setAccel(on) {
   try {
     if (on && !S.status.running) await api("POST", "/v1/start");
     await api("POST", "/v1/tun", { enabled: on });
-    toast(on ? "已开始加速：所有程序都会同时使用多条网络" : "已停止加速，网络设置已还原");
+    toast(on ? t("accel.started") : t("accel.stopped"));
   } catch (e) {
-    toast((on ? "开启失败：" : "关闭失败：") + e.message, true);
+    toast(t(on ? "accel.startFailed" : "accel.stopFailed", { msg: e.message }), true);
   } finally {
     accelBusy = false;
     await tick();
@@ -225,8 +225,8 @@ function accelClick() {
 
 function installText() {
   return S.info.os === "windows"
-    ? "双击 LinkFusion-Setup.exe，在弹窗里点“是”。如果出现“Windows 已保护你的电脑”，点“更多信息 → 仍要运行”。装好后从“开始”菜单打开 LinkFusion。"
-    : "先退出本程序（点菜单栏的 LinkFusion 图标 → 退出），再双击安装包 LinkFusion-….pkg，一路点“继续”，最后输入开机密码。装好后 LinkFusion 会自动打开。";
+    ? t("install.win")
+    : t("install.mac");
 }
 
 function renderAccel() {
@@ -234,13 +234,13 @@ function renderAccel() {
   const nets = goodNets();
   const total = nets.reduce((a, n) => a + n.rx, 0);
   $("#accel-btn").className = "accel-btn " + s;
-  $("#accel-label").textContent = { on: "加速中", ready: "开始加速", busy: "请稍候…", locked: "需要安装", offline: "未连接" }[s];
+  $("#accel-label").textContent = t("accel.btn." + s);
   const T = {
-    offline: ["没有连接到 LinkFusion", "请退出后重新打开 LinkFusion。"],
-    on: [`正在加速 · 同时使用 ${nets.length} 条网络`, ["当前下载 ", el("b", {}, rate(total)), "。Steam、浏览器、游戏等所有程序都在用多条网络，再点一次停止。"]],
-    busy: ["正在切换…", "正在设置路由和 DNS，几秒钟就好。"],
-    locked: ["还差一步：安装 LinkFusion", "现在是免安装试用，还不能接管 Steam 等程序。" + installText()],
-    ready: ["还没开始加速", "点上面的按钮，Steam、浏览器、游戏等所有程序都会同时使用多条网络。"],
+    offline: [t("accel.offline"), t("accel.offlineSub")],
+    on: [t("accel.on", { n: nets.length }), [t("accel.onSub1"), el("b", {}, rate(total)), t("accel.onSub2")]],
+    busy: [t("accel.busy"), t("accel.busySub")],
+    locked: [t("accel.locked"), t("accel.lockedSub") + installText()],
+    ready: [t("accel.ready"), t("accel.readySub")],
   }[s];
   $("#accel-title").textContent = T[0];
   $("#accel-sub").replaceChildren(...[].concat(T[1]));
@@ -251,11 +251,11 @@ function renderAccel() {
 function renderNets(state) {
   const all = netList();
   const good = all.filter((n) => n.used && n.healthy).length;
-  $("#nets-sum").textContent = all.length ? `${good} 条能用` : "";
+  $("#nets-sum").textContent = all.length ? t("nets.good", { n: good }) : "";
   const cards = all.map((n) => {
     const cls = !n.used ? "off" : n.healthy ? "" : "bad";
-    const status = !n.used ? el("span", {}, "没有使用（可在“高级 → 线路与接入”打开）")
-      : n.healthy ? el("span", { class: "ok-text" }, "✓ 能上网") : el("span", { class: "bad-text" }, "✗ 连不上外网");
+    const status = !n.used ? el("span", {}, t("net.unused"))
+      : n.healthy ? el("span", { class: "ok-text" }, t("net.ok")) : el("span", { class: "bad-text" }, t("net.bad"));
     return el("div", { class: "net " + cls },
       el("span", { class: "net-ic" }, el("svg", {}, svgUse(KIND_ICON[n.kind] || "i-net"))),
       el("div", { class: "net-body" },
@@ -267,7 +267,7 @@ function renderNets(state) {
   if (good < 2) {
     cards.push(el("div", { class: "net net-add" },
       el("span", { class: "net-ic" }, "+"),
-      el("div", { class: "net-body" }, el("div", { class: "net-name" }, "再连一条网络"), el("div", { class: "net-meta" }, "连好后会自动出现在这里"))));
+      el("div", { class: "net-body" }, el("div", { class: "net-name" }, t("net.add")), el("div", { class: "net-meta" }, t("net.addSub")))));
   }
   $("#nets").replaceChildren(...cards);
 }
@@ -280,15 +280,15 @@ function phoneUsage(n) {
   const over = lim > 0 && n.bytes >= lim * 1024 ** 3;
   const set = el("a", { href: "#", onclick: (e) => {
     e.preventDefault();
-    const v = prompt("手机流量用到多少 GB 时提醒你？（填 0 表示不提醒）", lim || 2);
+    const v = prompt(t("phone.prompt"), lim || 2);
     if (v === null) return;
     const g = parseFloat(v);
-    if (!(g >= 0)) { toast("请填一个数字", true); return; }
+    if (!(g >= 0)) { toast(t("phone.notNumber"), true); return; }
     localStorage.setItem("lf-phone-limit-gb", String(g));
     renderAccel();
-  } }, lim ? `上限 ${lim} GB` : "设流量上限");
+  } }, lim ? t("phone.limit", { n: lim }) : t("phone.setLimit"));
   return el("div", { class: "net-meta" + (over ? " bad-text" : "") },
-    el("span", { title: "LinkFusion 这次启动以来经过手机网络的流量" }, `已用 ${bytes(n.bytes)}`), n.weight < 1 ? "（少用）" : "", " · ", set);
+    el("span", { title: t("phone.usedTitle") }, t("phone.used", { n: bytes(n.bytes) })), n.weight < 1 ? t("phone.less") : "", " · ", set);
 }
 function phoneOver(nets) {
   const lim = phoneLimit();
@@ -305,42 +305,42 @@ function renderTip(nets) {
   if (over) {
     tip.className = "tip";
     tip.replaceChildren(el("div", {},
-      el("h4", {}, `手机流量已经用了 ${bytes(over.bytes)}，超过你设的 ${phoneLimit()} GB`),
-      el("p", {}, "可以让它少分一点下载，或者先不用它。"),
+      el("h4", {}, t("tip.over", { used: bytes(over.bytes), limit: phoneLimit() })),
+      el("p", {}, t("tip.overText")),
       el("div", { class: "actions left" },
-        el("button", { class: "btn primary", onclick: () => setWeight(over.name, 0.2) }, "让手机网络少分一点"),
-        el("button", { class: "btn", onclick: () => toggleIface(over.name, false) }, "先不用它"))));
+        el("button", { class: "btn primary", onclick: () => setWeight(over.name, 0.2) }, t("tip.overLess")),
+        el("button", { class: "btn", onclick: () => toggleIface(over.name, false) }, t("tip.overOff")))));
     return;
   }
   if (single) {
     tip.className = "tip info";
     tip.replaceChildren(el("div", {},
-      el("h4", {}, "现在只有 1 个连接在下载，所以只用上了一条网络"),
-      el("p", {}, "LinkFusion 把不同的连接分到不同的网络上，不会把一个连接拆开。Steam、浏览器下载、多线程下载工具会开很多连接，能叠加；只开一个连接的下载（有些网盘、视频）不会变快。")));
+      el("h4", {}, t("tip.single")),
+      el("p", {}, t("tip.singleText"))));
     return;
   }
   if (nets.length === 0) {
     tip.className = "tip";
-    tip.replaceChildren(el("div", {}, el("h4", {}, "没有能上网的网络"), el("p", {}, "检查一下网线、Wi-Fi 是否连好。")));
+    tip.replaceChildren(el("div", {}, el("h4", {}, t("tip.none")), el("p", {}, t("tip.noneText"))));
   } else if (nets.length === 1) {
     tip.className = "tip";
     tip.replaceChildren(el("div", {},
-      el("h4", {}, `只有 1 条网络（${nets[0].label}），加速不会有效果`),
-      el("p", {}, "再连一条不同的网络，任选一种："),
-      el("ul", {}, ...addNetIdeas(nets[0].kind).map((t) => el("li", {}, t)))));
+      el("h4", {}, t("tip.one", { name: nets[0].label })),
+      el("p", {}, t("tip.oneText")),
+      el("ul", {}, ...addNetIdeas(nets[0].kind).map((idea) => el("li", {}, idea)))));
   } else {
     tip.className = "tip info";
     tip.replaceChildren(el("div", {},
-      el("h4", {}, "提示"),
-      el("p", {}, "几条网络必须是真正不同的线路才能叠加（例如宽带 + 手机流量）。网线和 Wi-Fi 如果接的是同一个路由器，速度还是那一条宽带的。点下面的“测一下”看实际效果。")));
+      el("h4", {}, t("tip.tip")),
+      el("p", {}, t("tip.tipText"))));
   }
 }
 
 async function runSpeed(btn, out) {
   const old = btn.textContent;
   btn.disabled = true;
-  btn.textContent = "测速中…";
-  out.textContent = "正在同时用所有网络下载，约 12 秒…";
+  btn.textContent = t("speed.testing");
+  out.textContent = t("speed.running");
   const sum = {};
   let n = 0;
   const timer = setInterval(async () => {
@@ -350,15 +350,16 @@ async function runSpeed(btn, out) {
     for (const l of st.links) sum[l.Name] = (sum[l.Name] || 0) + l.RxRate;
   }, 1000);
   try {
-    const r = await fetch("/app/speedtest", { method: "POST" });
+    const r = await fetch("/app/speedtest?lang=" + LANG, { method: "POST" });
     const d = await r.json();
     if (!r.ok) throw new Error(d.error || r.statusText);
     const parts = Object.entries(sum).filter(([, v]) => v / Math.max(n, 1) > 20 * 1024)
       .map(([k, v]) => `${labelOf(k)} ${rate(v / Math.max(n, 1))}`);
-    out.textContent = `合并速度 ${rate(d.rate)}` + (parts.length > 1 ? `（${parts.join(" + ")}）` : parts.length === 1 ? `（只有 ${parts[0]} 在跑）` : "") +
-      (d.source ? ` · 测速服务器：${d.source}` : "");
+    out.textContent = t("speed.result", { rate: rate(d.rate) }) +
+      (parts.length > 1 ? t("speed.parts", { parts: parts.join(" + ") }) : parts.length === 1 ? t("speed.onlyOne", { part: parts[0] }) : "") +
+      (d.source ? t("speed.source", { source: d.source }) : "");
   } catch (e) {
-    out.textContent = "测速失败：" + e.message;
+    out.textContent = t("speed.failed", { msg: e.message });
   } finally {
     clearInterval(timer);
     btn.disabled = false;
@@ -366,20 +367,20 @@ async function runSpeed(btn, out) {
   }
 }
 
-// ---------- 示例：Steam ----------
+// ---------- 示例：Steam / Example: Steam ----------
 function renderSteam() {
   if (!$("#w1")) return;
   const st = S.status, nets = goodNets(), c = caps(), s = accelState();
   const ok = [nets.length >= 2, !!st && !c.tun, s === "on"];
   const one = nets[0];
   $("#w1-status").replaceChildren(ok[0]
-    ? el("span", { class: "ok-text" }, `✓ 已连上 ${nets.length} 条：${nets.map((n) => n.label).join("、")}`)
-    : el("div", {}, el("span", { class: "bad-text" }, nets.length ? `✗ 现在只有 1 条（${one.label}）` : "✗ 没有检测到能上网的网络"),
-        one ? el("ul", {}, ...addNetIdeas(one.kind).map((t) => el("li", {}, t))) : null));
+    ? el("span", { class: "ok-text" }, t("w1.ok", { n: nets.length, list: nets.map((n) => n.label).join(t("list.sep")) }))
+    : el("div", {}, el("span", { class: "bad-text" }, nets.length ? t("w1.one", { name: one.label }) : t("w1.none")),
+        one ? el("ul", {}, ...addNetIdeas(one.kind).map((idea) => el("li", {}, idea))) : null));
   const installed = st && (S.info.mode === "service" || !c.tun);
-  $("#w2-text").textContent = installed ? "已经装好了，这一步不用做。" : installText();
-  $("#w2-status").replaceChildren(installed ? el("span", { class: "ok-text" }, "✓ 已安装，后台服务在运行") : el("span", { class: "bad-text" }, "✗ 还没安装（现在是免安装试用）"));
-  $("#w3-status").replaceChildren(ok[2] ? el("span", { class: "ok-text" }, "✓ 加速中") : s === "busy" ? "正在开启…" : "");
+  $("#w2-text").textContent = installed ? t("w2.done") : installText();
+  $("#w2-status").replaceChildren(installed ? el("span", { class: "ok-text" }, t("w2.ok")) : el("span", { class: "bad-text" }, t("w2.no")));
+  $("#w3-status").replaceChildren(ok[2] ? el("span", { class: "ok-text" }, t("w3.ok")) : s === "busy" ? t("w3.busy") : "");
   const b3 = $("#w3-btn");
   b3.hidden = ok[2];
   b3.disabled = !ok[1] || s === "busy";
@@ -392,7 +393,7 @@ function renderSteam() {
     el("span", { class: "ebar-track" }, el("i", { style: `width:${Math.min(100, (v / max) * 100)}%;background:${color}` })),
     el("span", { class: "ebar-num" }, rate(v)));
   $("#live").replaceChildren(...live.map(([l, v], i) => bar(l, v, "", chartColor(i))),
-    ...(live.length ? [bar("合计", total, "total", `linear-gradient(90deg, ${cssVar("--accent")}, ${cssVar("--accent-2")})`)] : []));
+    ...(live.length ? [bar(t("common.total"), total, "total", `linear-gradient(90deg, ${cssVar("--accent")}, ${cssVar("--accent-2")})`)] : []));
   const busy = live.filter(([, v]) => v > 100 * 1024).length;
   const done = [...ok, ok[0] && ok[1] && ok[2] && busy >= 2];
   const cur = done.indexOf(false);
@@ -407,30 +408,30 @@ $("#speed-btn").addEventListener("click", () => runSpeed($("#speed-btn"), $("#sp
 $("#w4-steam").addEventListener("click", () => fetch("/app/open-steam", { method: "POST" }));
 $("#w4-speed").addEventListener("click", () => { runSpeed($("#w4-speed"), $("#w4-result")); });
 
-// ---------- 线路与接入（高级） ----------
+// ---------- 线路与接入（高级） / Networks & access (advanced) ----------
 function renderHome() {
   const st = S.status;
   const stateEl = $("#state");
   stateEl.className = "state";
   if (!st) {
-    $("#state-text").textContent = "未连接到 LinkFusion";
+    $("#state-text").textContent = t("adv.offline");
     stateEl.classList.add("err");
     return;
   }
   const healthy = st.links.filter((l) => l.Healthy).length;
   if (st.running) {
     stateEl.classList.add("on");
-    $("#state-text").textContent = `聚合中 · ${healthy} 条线路可用，共 ${st.links.length} 条` +
-      (st.tun ? ` · 虚拟网卡 ${st.tun} 已接管全部流量` : "");
+    $("#state-text").textContent = t("adv.running", { healthy, total: st.links.length }) +
+      (st.tun ? t("adv.runningTun", { tun: st.tun }) : "");
   } else if (st.error) {
     stateEl.classList.add("err");
-    $("#state-text").textContent = "启动失败：" + st.error;
+    $("#state-text").textContent = t("adv.startFailed", { msg: st.error });
   } else {
-    $("#state-text").textContent = "已停止";
+    $("#state-text").textContent = t("adv.stopped");
   }
-  $("#toggle").textContent = st.running ? "停止聚合" : "开启聚合";
+  $("#toggle").textContent = st.running ? t("agg.stop") : t("agg.start");
   $("#toggle").classList.toggle("primary", !st.running);
-  $("#hero-links").replaceChildren("线路 ", el("b", {}, `${healthy} / ${st.links.length}`), " 可用");
+  $("#hero-links").replaceChildren(t("adv.heroLinks1"), el("b", {}, `${healthy} / ${st.links.length}`), t("adv.heroLinks2"));
   const c = caps();
   const sp = $("#sysproxy");
   if (document.activeElement !== sp) sp.checked = st.systemProxy;
@@ -441,10 +442,10 @@ function renderHome() {
   const note = (id, on, onText, need) => {
     const n = $(id);
     n.className = "mode-note" + (on ? " on" : need ? " warn" : "");
-    n.textContent = on ? onText : need || (st.running ? "" : "开启聚合后可用");
+    n.textContent = on ? onText : need || (st.running ? "" : t("mode.needRunning"));
   };
-  note("#mn-sysproxy", st.systemProxy, "已开启 · 系统代理指向 LinkFusion", c.sysproxy);
-  note("#mn-tun", !!st.tun, `已开启 · ${st.tun} 接管全部流量`, c.tun);
+  note("#mn-sysproxy", st.systemProxy, t("mode.sysproxyOn"), c.sysproxy);
+  note("#mn-tun", !!st.tun, t("mode.tunOn", { tun: st.tun }), c.tun);
   $("#mc-sysproxy").classList.toggle("on", !!st.systemProxy);
   $("#mc-tun").classList.toggle("on", !!st.tun);
 
@@ -456,9 +457,9 @@ function renderHome() {
   // banner
   const b = $("#banner");
   let msg = "";
-  if (st.running && st.links.length === 0) msg = "没有可用的网卡，流量暂时走系统默认线路。";
-  else if (st.running && healthy === 0) msg = "所有线路都探测不到外网，请检查网络。";
-  else if (st.running && healthy === 1 && st.links.length > 1) msg = "只有 1 条线路可用，暂时无法叠加速度。";
+  if (st.running && st.links.length === 0) msg = t("banner.noLinks");
+  else if (st.running && healthy === 0) msg = t("banner.noneHealthy");
+  else if (st.running && healthy === 1 && st.links.length > 1) msg = t("banner.oneHealthy");
   b.textContent = msg;
   b.hidden = !msg;
 
@@ -474,10 +475,10 @@ function renderHome() {
     const iface = S.ifaces.find((i) => i.name === name) || {};
     const inUse = !chosen || chosen.has(name);
     let pill;
-    if (!st.running) pill = el("span", { class: "pill off" }, "未运行");
-    else if (!inUse) pill = el("span", { class: "pill off" }, "未参与");
-    else if (!l) pill = el("span", { class: "pill off" }, "未启用");
-    else pill = l.Healthy ? el("span", { class: "pill ok" }, "正常") : el("span", { class: "pill bad" }, "断线");
+    if (!st.running) pill = el("span", { class: "pill off" }, t("pill.notRunning"));
+    else if (!inUse) pill = el("span", { class: "pill off" }, t("pill.notUsed"));
+    else if (!l) pill = el("span", { class: "pill off" }, t("pill.inactive"));
+    else pill = l.Healthy ? el("span", { class: "pill ok" }, t("pill.ok")) : el("span", { class: "pill bad" }, t("pill.down"));
     const sw = el("input", { type: "checkbox", class: "switch", checked: inUse, onchange: (e) => toggleIface(name, e.target.checked, e.target) });
     const weight = el("input", {
       class: "input weight", type: "number", min: "0.1", step: "0.5",
@@ -505,9 +506,9 @@ function renderPorts(st) {
   if (box.dataset.key === key) return;
   box.dataset.key = key;
   const row = (k, v) => el("div", { class: "port" }, el("span", { class: "k" }, k), el("span", { class: "v" }, v),
-    el("button", { class: "icon-btn", title: "复制", onclick: () => copyText(v) }, el("svg", {}, svgUse("i-copy"))));
+    el("button", { class: "icon-btn", title: t("common.copy"), onclick: () => copyText(v) }, el("svg", {}, svgUse("i-copy"))));
   box.replaceChildren(...[st.socks && row("SOCKS5", st.socks), st.http && row("HTTP", st.http)].filter(Boolean));
-  if (!box.children.length) box.append(el("span", { class: "muted small" }, "代理端口都关了，可在“设置”里打开"));
+  if (!box.children.length) box.append(el("span", { class: "muted small" }, t("ports.none")));
 }
 
 function svgUse(id) {
@@ -522,20 +523,20 @@ async function toggleIface(name, on, input) {
   list = on ? [...new Set([...list, name])] : list.filter((n) => n !== name);
   if (list.length === 0) {
     if (input) input.checked = true;
-    toast("至少要保留一张网卡", true);
+    toast(t("iface.keepOne"), true);
     return;
   }
   const next = cloneCfg();
   next.interfaces = all.every((n) => list.includes(n)) ? [] : list;
-  if (!(await saveConfig(next, on ? `${name} 已加入聚合` : `${name} 已退出聚合`)) && input) input.checked = !on;
+  if (!(await saveConfig(next, t(on ? "iface.added" : "iface.removed", { name }))) && input) input.checked = !on;
 }
 
 async function setWeight(name, v) {
   const w = parseFloat(v);
-  if (!(w > 0)) { toast("权重要大于 0", true); return; }
+  if (!(w > 0)) { toast(t("weight.invalid"), true); return; }
   const next = cloneCfg();
   if (w === 1) delete next.weights[name]; else next.weights[name] = w;
-  await saveConfig(next, `${name} 的权重改为 ${w}`);
+  await saveConfig(next, t("weight.set", { name, w }));
 }
 
 $("#toggle").addEventListener("click", async () => {
@@ -555,14 +556,14 @@ $("#tunmode").addEventListener("change", async (e) => {
   const on = e.target.checked;
   e.target.dataset.busy = "1";
   e.target.disabled = true;
-  toast(on ? "正在开启虚拟网卡…" : "正在关闭虚拟网卡…");
+  toast(on ? t("tun.turningOn") : t("tun.turningOff"));
   try {
     await api("POST", "/v1/tun", { enabled: on });
     await loadConfig();
-    toast(on ? "虚拟网卡已开启：所有程序都走聚合" : "虚拟网卡已关闭，路由和 DNS 已还原");
+    toast(on ? t("tun.on") : t("tun.off"));
   } catch (err) {
     e.target.checked = !on;
-    toast("虚拟网卡：" + err.message, true);
+    toast(t("tun.error", { msg: err.message }), true);
   } finally {
     delete e.target.dataset.busy;
     e.target.disabled = false;
@@ -575,10 +576,10 @@ $("#sysproxy").addEventListener("change", async (e) => {
   try {
     await api("POST", "/v1/system-proxy", { enabled: on });
     await loadConfig();
-    toast(on ? "系统代理已指向 LinkFusion" : "系统代理已还原");
+    toast(on ? t("sysproxy.on") : t("sysproxy.off"));
   } catch (err) {
     e.target.checked = !on;
-    toast("系统代理：" + err.message, true);
+    toast(t("sysproxy.error", { msg: err.message }), true);
   }
 });
 
@@ -618,8 +619,8 @@ function drawChart() {
   }
   g.setLineDash([]);
   g.textAlign = "left"; g.textBaseline = "alphabetic";
-  g.fillText("10 分钟前", left, h - 4);
-  g.textAlign = "right"; g.fillText("现在", w - 4, h - 4);
+  g.fillText(t("chart.ago"), left, h - 4);
+  g.textAlign = "right"; g.fillText(t("chart.now"), w - 4, h - 4);
   const pts = (vals) => {
     const n = vals.length;
     return vals.map((v, i) => [left + plotW * ((HISTORY - n + i) / (HISTORY - 1)), top + plotH * (1 - v / max)]);
@@ -640,7 +641,7 @@ function drawChart() {
   }
   $("#legend").replaceChildren(
     ...series.map(([n], i) => el("span", {}, el("i", { style: "background:" + chartColor(i) }), n)),
-    ...(series.length > 1 ? [el("span", {}, el("i", { style: "background:" + text + ";opacity:.55" }), "合计")] : []));
+    ...(series.length > 1 ? [el("span", {}, el("i", { style: "background:" + text + ";opacity:.55" }), t("common.total"))] : []));
 }
 function niceMax(v) {
   const p = Math.pow(2, Math.ceil(Math.log2(v / 3)));
@@ -675,17 +676,17 @@ async function pollConns() {
   const have = [...sel.options].slice(1).map((o) => o.value);
   if (links.join() !== have.join()) {
     const v = sel.value;
-    sel.replaceChildren(el("option", { value: "" }, "全部线路"), ...links.map((l) => el("option", { value: l }, l === "direct" ? "直连" : l)));
+    sel.replaceChildren(el("option", { value: "" }, t("conns.allLinks")), ...links.map((l) => el("option", { value: l }, l === "direct" ? t("action.direct") : l)));
     sel.value = links.includes(v) ? v : "";
   }
-  $("#conn-count").textContent = `${list.length} 个连接` + (rows.length !== list.length ? `，显示 ${rows.length} 个` : "");
-  const t = Date.now();
+  $("#conn-count").textContent = t("conns.count", { n: list.length }) + (rows.length !== list.length ? t("conns.showing", { n: rows.length }) : "");
+  const nowMs = Date.now();
   $("#conns").replaceChildren(...rows.slice(0, 500).map((c) => el("tr", {},
-    el("td", { class: "trunc" }, c.process || "未知", c.network === "udp" ? el("span", { class: "pill", style: "margin-left:6px" }, "UDP") : null),
+    el("td", { class: "trunc" }, c.process || t("conns.unknown"), c.network === "udp" ? el("span", { class: "pill", style: "margin-left:6px" }, "UDP") : null),
     el("td", { class: "trunc mono small", title: c.target }, c.target),
-    el("td", {}, c.link === "direct" ? "直连" : c.link),
-    el("td", { class: "small muted" }, c.rule === "default" ? "默认（聚合）" : c.rule),
-    el("td", { class: "num" }, dur(t - new Date(c.started).getTime())),
+    el("td", {}, c.link === "direct" ? t("action.direct") : c.link),
+    el("td", { class: "small muted" }, c.rule === "default" ? t("conns.ruleDefault") : c.rule),
+    el("td", { class: "num" }, dur(nowMs - new Date(c.started).getTime())),
     el("td", { class: "num" }, rate(c.rxRate)),
     el("td", { class: "num" }, rate(c.txRate)),
     el("td", { class: "num" }, bytes(c.rx)))));
@@ -696,12 +697,12 @@ $("#conn-link").addEventListener("change", pollConns);
 
 // ---------- rules ----------
 const KINDS = [
-  ["process", "程序名"], ["domain", "完整域名"], ["domain-suffix", "域名后缀"],
-  ["domain-keyword", "域名关键词"], ["ip-cidr", "IP / 网段"], ["port", "端口"],
+  ["process", t("kind.process")], ["domain", t("kind.domain")], ["domain-suffix", t("kind.domain-suffix")],
+  ["domain-keyword", t("kind.domain-keyword")], ["ip-cidr", t("kind.ip-cidr")], ["port", t("kind.port")],
 ];
 const PLACEHOLDER = {
-  process: "如 WeChat、chrome", domain: "如 www.example.com", "domain-suffix": "如 example.com",
-  "domain-keyword": "如 tracker", "ip-cidr": "如 10.0.0.0/8", port: "如 22 或 6000-7000",
+  process: t("ph.process"), domain: t("ph.domain"), "domain-suffix": t("ph.domain-suffix"),
+  "domain-keyword": t("ph.domain-keyword"), "ip-cidr": t("ph.ip-cidr"), port: t("ph.port"),
 };
 
 function loadRulesDraft() {
@@ -719,11 +720,11 @@ function setRulesDirty(d) {
   $("#rules-save").disabled = !d;
 }
 function actionOptions(cur) {
-  const opts = [["aggregate", "聚合"], ["direct", "直连"], ["reject", "拒绝"]];
+  const opts = [["aggregate", t("action.aggregate")], ["direct", t("action.direct")], ["reject", t("action.reject")]];
   const names = S.ifaces.map((i) => i.name);
   if (cur && cur.startsWith("interface:") && !names.includes(cur.slice(10))) names.push(cur.slice(10));
-  for (const n of names) opts.push(["interface:" + n, "只走 " + n]);
-  return opts.map(([v, t]) => el("option", { value: v, selected: v === cur }, t));
+  for (const n of names) opts.push(["interface:" + n, t("action.only", { name: n })]);
+  return opts.map(([v, label]) => el("option", { value: v, selected: v === cur }, label));
 }
 
 let dragFrom = -1;
@@ -732,7 +733,7 @@ function renderRules(badIndex = -1) {
   const tbody = $("#rules");
   tbody.replaceChildren(...S.rules.map((r, i) => {
     const kind = el("select", { class: "input", onchange: (e) => { r.kind = e.target.value; setRulesDirty(true); renderRules(); } },
-      KINDS.map(([v, t]) => el("option", { value: v, selected: v === r.kind }, t)));
+      KINDS.map(([v, label]) => el("option", { value: v, selected: v === r.kind }, label)));
     const value = el("input", { class: "input mono" + (i === badIndex ? " bad" : ""), value: r.value, placeholder: PLACEHOLDER[r.kind] || "",
       oninput: (e) => { r.value = e.target.value; setRulesDirty(true); } });
     const action = el("select", { class: "input", onchange: (e) => { r.action = e.target.value; setRulesDirty(true); } }, actionOptions(r.action));
@@ -743,12 +744,12 @@ function renderRules(badIndex = -1) {
       setRulesDirty(true); renderRules();
     };
     const tr = el("tr", { dataset: { i } },
-      el("td", { class: "handle", title: "拖动排序" }, "⋮⋮"),
+      el("td", { class: "handle", title: t("rules.drag") }, "⋮⋮"),
       el("td", {}, kind), el("td", {}, value), el("td", {}, action),
       el("td", {},
-        el("button", { class: "icon-btn", title: "上移", onclick: move(-1) }, "↑"),
-        el("button", { class: "icon-btn", title: "下移", onclick: move(1) }, "↓"),
-        el("button", { class: "icon-btn", title: "删除", onclick: () => { S.rules.splice(i, 1); setRulesDirty(true); renderRules(); } }, "✕")));
+        el("button", { class: "icon-btn", title: t("rules.up"), onclick: move(-1) }, "↑"),
+        el("button", { class: "icon-btn", title: t("rules.down"), onclick: move(1) }, "↓"),
+        el("button", { class: "icon-btn", title: t("rules.delete"), onclick: () => { S.rules.splice(i, 1); setRulesDirty(true); renderRules(); } }, "✕")));
     // drag to reorder, started from the handle only
     tr.firstChild.addEventListener("mousedown", () => (tr.draggable = true));
     tr.addEventListener("dragstart", (e) => { dragFrom = i; tr.classList.add("dragging"); e.dataTransfer.effectAllowed = "move"; e.dataTransfer.setData("text/plain", String(i)); });
@@ -780,7 +781,7 @@ $("#builtin").addEventListener("change", (e) => { S.builtin = e.target.checked; 
 
 $("#rules-save").addEventListener("click", async () => {
   const empty = S.rules.findIndex((r) => !r.value.trim());
-  if (empty >= 0) { renderRules(empty); toast(`第 ${empty + 1} 条规则没有填值`, true); return; }
+  if (empty >= 0) { renderRules(empty); toast(t("rules.emptyValue", { n: empty + 1 }), true); return; }
   const next = cloneCfg();
   next.rules = S.rules.map((r) => ({ match: r.kind + ":" + r.value.trim(), action: r.action }));
   next.builtinRules = S.builtin;
@@ -789,11 +790,11 @@ $("#rules-save").addEventListener("click", async () => {
     S.cfg = next;
     setRulesDirty(false);
     renderRules();
-    toast("规则已保存，新连接立即生效");
+    toast(t("rules.saved"));
   } catch (e) {
     const m = /rule (\d+)/.exec(e.message);
     renderRules(m ? Number(m[1]) - 1 : -1);
-    toast("保存失败：" + e.message, true);
+    toast(t("common.saveFailed", { msg: e.message }), true);
   }
 });
 
@@ -806,21 +807,21 @@ $("#io-import").addEventListener("click", () => {
   let list;
   try {
     list = JSON.parse($("#io-text").value);
-    if (!Array.isArray(list)) throw new Error("要是一个数组");
+    if (!Array.isArray(list)) throw new Error(t("io.notArray"));
     list = list.map((r, i) => {
-      if (!r || typeof r.match !== "string" || typeof r.action !== "string" || !r.match.includes(":")) throw new Error(`第 ${i + 1} 条格式不对`);
+      if (!r || typeof r.match !== "string" || typeof r.action !== "string" || !r.match.includes(":")) throw new Error(t("io.badItem", { n: i + 1 }));
       const j = r.match.indexOf(":");
       return { kind: r.match.slice(0, j), value: r.match.slice(j + 1), action: r.action };
     });
   } catch (e) {
-    toast("导入失败：" + e.message, true);
+    toast(t("io.failed", { msg: e.message }), true);
     return;
   }
   S.rules = list;
   setRulesDirty(true);
   renderRules();
   $("#io-dialog").close();
-  toast(`已导入 ${list.length} 条，点“保存”后生效`);
+  toast(t("io.imported", { n: list.length }));
 });
 
 // ---------- settings ----------
@@ -847,6 +848,14 @@ for (const id of ["s-socks", "s-http", "s-bypass", "s-adaptive", "s-sticky", "s-
     $("#settings-save").disabled = false;
   });
 }
+// Language: "" follows the system; the choice is kept on this computer.
+const langSel = $("#s-lang");
+langSel.value = localStorage.getItem("lf-lang") || "";
+langSel.addEventListener("change", () => {
+  if (langSel.value) localStorage.setItem("lf-lang", langSel.value);
+  else localStorage.removeItem("lf-lang");
+  location.reload();
+});
 const lines = (s) => s.split(/[\n,]/).map((x) => x.trim()).filter(Boolean);
 $("#settings-save").addEventListener("click", async () => {
   const next = cloneCfg();
@@ -857,39 +866,34 @@ $("#settings-save").addEventListener("click", async () => {
   next.sticky = Math.max(0, parseInt($("#s-sticky").value || "0", 10)) + "s";
   next.dns = { mode: $("#s-dns").value, doh: lines($("#s-doh").value), fallback: lines($("#s-fallback").value) };
   next.logLevel = $("#s-log").value;
-  if (!next.socks && !next.http) { toast("SOCKS5 和 HTTP 至少要开一个", true); return; }
-  if (await saveConfig(next, "设置已保存")) {
+  if (!next.socks && !next.http) { toast(t("set.needPort"), true); return; }
+  if (await saveConfig(next, t("set.saved"))) {
     S.settingsDirty = false;
     $("#settings-save").disabled = true;
   }
 });
 
-// ---------- 体检 ----------
-const VERDICT = { good: "良好", warn: "注意", bad: "有问题" };
-const ISSUE = {
-  unreachable: "完全不通", "high-loss": "丢包严重", loss: "有丢包", "high-latency": "延迟高", "high-jitter": "抖动大", "no-interfaces": "没有找到网卡",
-  "dns-failed": "DNS 解析失败", "slow-dns": "DNS 慢", "no-gateway": "找不到网关", "bind-failed": "网卡绑定没生效",
-  "no-links": "没有可用的网卡", "single-link": "只有一条线路，无法叠加", "same-exit-ip": "多条线路出口 IP 相同（可能是同一条宽带）",
-  "leftover-sysproxy": "上次异常退出，系统代理没还原", "leftover-tun": "上次异常退出，路由/DNS 没还原",
-  "not-running": "LinkFusion 未开启（体检直接测网卡）", "tun-conflict": "检测到其他 VPN / 虚拟网卡",
-};
-const BIND = { ok: "生效", failed: "没生效", skipped: "未测", unknown: "无法判断" };
+// ---------- 体检 / Network check ----------
+// Code → translated text, or undefined for a code this version does not know.
+const VERDICT = (v) => tOpt("verdict." + v);
+const ISSUE = (code) => tOpt("issue." + code);
+const BIND = (b) => tOpt("bind." + b);
 const ms = (v) => (v == null ? "–" : Math.round(v) + " ms");
 
 async function runDoctor() {
   const btn = $("#doc-run");
   const bind = $("#doc-bind").checked;
   btn.disabled = true;
-  btn.textContent = "体检中…";
-  $("#doc-sub").textContent = bind ? "正在测试，约需 15–30 秒（每条线路会下载约 2 MB）…" : "正在测试，约需 5 秒…";
+  btn.textContent = t("doc.running");
+  $("#doc-sub").textContent = bind ? t("doc.testingBind") : t("doc.testing");
   try {
     renderDoctor(await api("GET", "/v1/diagnose" + (bind ? "" : "?bind=0")));
   } catch (e) {
-    toast("体检失败：" + e.message, true);
+    toast(t("doc.failed", { msg: e.message }), true);
   } finally {
     btn.disabled = false;
-    btn.textContent = "重新体检";
-    $("#doc-sub").textContent = "逐条线路测延迟、丢包、抖动、DNS、网关，并验证流量确实从指定网卡出去";
+    btn.textContent = t("doc.again");
+    $("#doc-sub").textContent = t("doc.sub");
   }
 }
 
@@ -897,17 +901,17 @@ function renderDoctor(r) {
   const v = $("#doc-verdict");
   v.hidden = false;
   v.className = "verdict " + r.verdict;
-  v.textContent = { good: "网络状况良好", warn: "能用，但有需要注意的地方", bad: "发现问题，见下方说明" }[r.verdict] +
-    `（${(r.links || []).length} 条线路，用时 ${(r.duration || 0).toFixed(1)} 秒）`;
+  v.textContent = (tOpt("doc.verdict." + r.verdict) || "") +
+    t("doc.verdictMeta", { n: (r.links || []).length, s: (r.duration || 0).toFixed(1) });
   const tb = $("#doc-links");
   tb.replaceChildren();
   const issues = [];
   for (const l of r.links || []) {
-    const dns = l.dnsOk ? ms(l.dnsTime) : el("span", { class: "tag bad" }, "失败");
-    const bind = el("span", { class: "tag " + ({ ok: "good", failed: "bad" }[l.bind] || ""), title: l.bindDetail || "" }, BIND[l.bind] || l.bind);
+    const dns = l.dnsOk ? ms(l.dnsTime) : el("span", { class: "tag bad" }, t("doc.dnsFailed"));
+    const bind = el("span", { class: "tag " + ({ ok: "good", failed: "bad" }[l.bind] || ""), title: l.bindDetail || "" }, BIND(l.bind) || l.bind);
     tb.append(el("tr", {},
       el("td", {}, el("b", {}, l.name), el("div", { class: "muted small" }, l.ipv4 || l.ipv6 || "")),
-      el("td", {}, el("span", { class: "tag " + l.verdict }, VERDICT[l.verdict] || l.verdict)),
+      el("td", {}, el("span", { class: "tag " + l.verdict }, VERDICT(l.verdict) || l.verdict)),
       el("td", { class: "num" }, l.rttAvg ? ms(l.rttAvg) : "–"),
       el("td", { class: "num" }, (l.loss ?? 0).toFixed(0) + "%"),
       el("td", { class: "num" }, l.rttAvg ? ms(l.jitter) : "–"),
@@ -922,31 +926,31 @@ function renderDoctor(r) {
   $("#doc-empty").hidden = (r.links || []).length > 0;
   const ul = $("#doc-issue-list");
   ul.replaceChildren(...issues.map((i) => el("li", { class: i.level },
-    (i.who ? i.who + "：" : "") + (ISSUE[i.code] || i.code), i.detail ? el("span", { class: "muted" }, " — " + i.detail) : null)));
+    (i.who ? t("doc.who", { who: i.who }) : "") + (ISSUE(i.code) || i.code), i.detail ? el("span", { class: "muted" }, " — " + i.detail) : null)));
   $("#doc-issues").hidden = issues.length === 0;
 }
 
 async function makeReport() {
   const btn = $("#rep-make");
   btn.disabled = true;
-  btn.textContent = "生成中（约 20 秒）…";
+  btn.textContent = t("doc.making");
   try {
     const r = await fetch("/app/report", { method: "POST" });
     const d = await r.json();
     if (!r.ok) throw new Error(d.error || r.statusText);
-    $("#rep-path").textContent = "已保存：" + d.path;
+    $("#rep-path").textContent = t("doc.savedPath", { path: d.path });
     $("#rep-reveal").hidden = false;
-    toast("诊断报告已保存到桌面");
+    toast(t("doc.reportSaved"));
   } catch (e) {
-    toast("生成失败：" + e.message, true);
+    toast(t("doc.makeFailed", { msg: e.message }), true);
   } finally {
     btn.disabled = false;
-    btn.textContent = "一键生成";
+    btn.textContent = t("doc.make");
   }
 }
 
 async function loadClash() {
-  const t = $("#clash-text");
+  const box = $("#clash-text");
   try {
     const r = await fetch("/api/v1/clash");
     const text = await r.text();
@@ -955,21 +959,21 @@ async function loadClash() {
       try { msg = JSON.parse(text).error; } catch { /* plain */ }
       throw new Error(msg);
     }
-    t.value = text;
+    box.value = text;
   } catch (e) {
-    t.value = "# 无法生成：" + e.message;
+    box.value = "# " + t("doc.clashFailed", { msg: e.message });
   }
 }
 
 async function copyClash() {
-  const t = $("#clash-text");
+  const box = $("#clash-text");
   try {
-    await navigator.clipboard.writeText(t.value);
+    await navigator.clipboard.writeText(box.value);
   } catch {
-    t.select();
+    box.select();
     document.execCommand("copy");
   }
-  toast("已复制");
+  toast(t("common.copied"));
 }
 
 $("#doc-run").addEventListener("click", runDoctor);
@@ -999,15 +1003,14 @@ async function init() {
   const forced = new URLSearchParams(location.search).get("os"); // preview another platform's look
   if (forced) S.info.os = forced;
   document.documentElement.dataset.os = S.info.os || "";
-  $("#mode").textContent = { service: "后台服务模式", cli: "命令行模式", builtin: "内置模式" }[S.info.mode] || "";
-  $("#mode").title = { service: "LinkFusion 作为后台服务运行，开机自动启动；关闭这个窗口不影响聚合",
-    builtin: "LinkFusion 在这个程序里运行，退出程序就停止聚合", cli: "正在控制终端里运行的 linkfusion" }[S.info.mode] || "";
+  $("#mode").textContent = (S.info.mode && tOpt("mode." + S.info.mode)) || "";
+  $("#mode").title = (S.info.mode && tOpt("mode." + S.info.mode + ".title")) || "";
   fillGuide();
-  $("#ver").textContent = S.info.version ? "版本 " + S.info.version : "";
+  $("#ver").textContent = S.info.version ? t("ver", { v: S.info.version }) : "";
   try {
     await Promise.all([loadConfig(), loadIfaces()]);
   } catch (e) {
-    toast("读取配置失败：" + e.message, true);
+    toast(t("config.loadFailed", { msg: e.message }), true);
   }
   await tick();
   show(currentPage());
@@ -1017,7 +1020,7 @@ async function init() {
   setInterval(checkUpdate, 6 * 3600 * 1000);
 }
 
-// ---------- 新版本提醒 ----------
+// ---------- 新版本提醒 / Update notice ----------
 async function checkUpdate() {
   const bar = $("#update-bar");
   let u;
@@ -1029,12 +1032,12 @@ async function checkUpdate() {
   if (!u.newer || localStorage.getItem("lf-skip-update") === u.latest) { bar.hidden = true; return; }
   const open = (url) => fetch("/app/open?url=" + encodeURIComponent(url), { method: "POST" });
   const actions = el("div", { class: "actions left" },
-    u.download ? el("button", { class: "btn primary", onclick: () => open(u.download) }, "下载新版") : null,
-    u.page ? el("button", { class: "btn", onclick: () => open(u.page) }, "看看改了什么") : null,
-    el("button", { class: "btn ghost", onclick: () => { localStorage.setItem("lf-skip-update", u.latest); bar.hidden = true; } }, "这个版本先不更新"));
+    u.download ? el("button", { class: "btn primary", onclick: () => open(u.download) }, t("update.download")) : null,
+    u.page ? el("button", { class: "btn", onclick: () => open(u.page) }, t("update.page")) : null,
+    el("button", { class: "btn ghost", onclick: () => { localStorage.setItem("lf-skip-update", u.latest); bar.hidden = true; } }, t("update.skip")));
   bar.replaceChildren(el("div", {},
-    el("h4", {}, `有新版本 ${u.latest}（你现在用的是 ${u.current}）`),
-    el("p", {}, "下载后直接安装即可覆盖旧版，设置会保留。"), actions));
+    el("h4", {}, t("update.title", { latest: u.latest, current: u.current })),
+    el("p", {}, t("update.text")), actions));
   bar.hidden = false;
 }
 init();

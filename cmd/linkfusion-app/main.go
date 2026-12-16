@@ -114,17 +114,17 @@ func main() {
 	tray.SetTooltip("LinkFusion")
 
 	menu := app.NewMenu()
-	statusItem := menu.Add("正在启动…").SetEnabled(false)
+	statusItem := menu.Add(tr("正在启动…", "Starting…")).SetEnabled(false)
 	linksItem := menu.Add("").SetEnabled(false)
 	menu.AddSeparator()
-	runItem := menu.Add("停止聚合")
-	tunItem := menu.AddCheckbox("虚拟网卡模式", false)
-	proxyItem := menu.AddCheckbox("接管系统代理", false)
+	runItem := menu.Add(tr("停止聚合", "Stop combining"))
+	tunItem := menu.AddCheckbox(tr("虚拟网卡模式", "TUN mode"), false)
+	proxyItem := menu.AddCheckbox(tr("接管系统代理", "Use as system proxy"), false)
 	menu.AddSeparator()
-	menu.Add("打开主窗口").OnClick(func(*application.Context) { window.Show(); window.Focus() })
-	quitLabel := "退出 LinkFusion"
+	menu.Add(tr("打开主窗口", "Open main window")).OnClick(func(*application.Context) { window.Show(); window.Focus() })
+	quitLabel := tr("退出 LinkFusion", "Quit LinkFusion")
 	if b.Mode == "service" {
-		quitLabel = "退出界面（后台服务继续运行）"
+		quitLabel = tr("退出界面（后台服务继续运行）", "Quit (background service keeps running)")
 	}
 	menu.Add(quitLabel).OnClick(func(*application.Context) { app.Quit() })
 
@@ -156,7 +156,7 @@ func main() {
 		for range t.C {
 			st, err := b.Status()
 			if err != nil {
-				statusItem.SetLabel("未连接到 LinkFusion 服务")
+				statusItem.SetLabel(tr("未连接到 LinkFusion 服务", "Not connected to the LinkFusion service"))
 				linksItem.SetLabel(err.Error())
 				tray.SetLabel("")
 				menu.Update()
@@ -173,19 +173,19 @@ func main() {
 			case st.Running:
 				mode := ""
 				if st.TUN != "" {
-					mode = "（虚拟网卡）"
+					mode = tr("（虚拟网卡）", " (TUN mode)")
 				}
-				statusItem.SetLabel(fmt.Sprintf("聚合中%s · ↓ %s  ↑ %s", mode, rate(st.RxRate), rate(st.TxRate)))
-				linksItem.SetLabel(fmt.Sprintf("%d 条线路可用，共 %d 条 · %d 个连接", healthy, len(st.Links), st.Conns))
-				runItem.SetLabel("停止聚合")
+				statusItem.SetLabel(fmt.Sprintf(tr("聚合中%s · ↓ %s  ↑ %s", "Combining%s · ↓ %s  ↑ %s"), mode, rate(st.RxRate), rate(st.TxRate)))
+				linksItem.SetLabel(fmt.Sprintf(tr("%d 条线路可用，共 %d 条 · %d 个连接", "%d of %d networks working · %d connections"), healthy, len(st.Links), st.Conns))
+				runItem.SetLabel(tr("停止聚合", "Stop combining"))
 			case st.Error != "":
-				statusItem.SetLabel("启动失败")
+				statusItem.SetLabel(tr("启动失败", "Failed to start"))
 				linksItem.SetLabel(st.Error)
-				runItem.SetLabel("重新开启聚合")
+				runItem.SetLabel(tr("重新开启聚合", "Start combining again"))
 			default:
-				statusItem.SetLabel("已停止")
+				statusItem.SetLabel(tr("已停止", "Stopped"))
 				linksItem.SetLabel("")
-				runItem.SetLabel("开启聚合")
+				runItem.SetLabel(tr("开启聚合", "Start combining"))
 			}
 			linksItem.SetHidden(linksItem.Label() == "")
 			proxyItem.SetChecked(st.SystemProxy)
