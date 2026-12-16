@@ -58,7 +58,7 @@ c=$(http_code --noproxy '*'); [[ $c =~ ^(200|301|302)$ ]]; check 3.5 关闭后�
 cp /Library/Logs/LinkFusion.log "$OUT/service.log" 2>/dev/null
 
 echo "== 4. 卸载"
-"$CLI" uninstall > "$OUT/uninstall.txt" 2>&1; check 4.1 卸载成功 $? "$(tail -1 "$OUT/uninstall.txt")"
+"$CLI" uninstall -yes > "$OUT/uninstall.txt" 2>&1; check 4.1 卸载成功 $? "$(tail -1 "$OUT/uninstall.txt")"
 sleep 2
 [ ! -e /Applications/LinkFusion.app ]; check 4.2 程序已删除 $? ""
 ! launchctl print system/com.linkfusion.daemon >/dev/null 2>&1; check 4.3 后台服务已删除 $? ""
