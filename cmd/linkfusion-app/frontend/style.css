@@ -408,3 +408,5 @@ a.quick-card:hover { border-color: color-mix(in srgb, var(--accent) 45%, var(--l
 .lbar .ebar-track i { transition: width .6s; }
 .lbar.total { font-weight: 650; }
 @media (max-width: 960px) { .example, .quick { grid-template-columns: 1fr; } }
+
+.update-bar .actions { margin-top: 10px; }

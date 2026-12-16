@@ -156,6 +156,27 @@ func (b *backend) handler(assets http.Handler) http.Handler {
 		}
 		json.NewEncoder(w).Encode(res)
 	})
+	upd := newUpdater()
+	mux.HandleFunc("GET /app/update", func(w http.ResponseWriter, r *http.Request) {
+		info, err := upd.Check(r.Context())
+		w.Header().Set("Content-Type", "application/json")
+		if err != nil {
+			w.WriteHeader(http.StatusBadGateway)
+			json.NewEncoder(w).Encode(map[string]string{"error": err.Error()})
+			return
+		}
+		json.NewEncoder(w).Encode(info)
+	})
+	// Opens a link in the browser: only our download host and GitHub.
+	mux.HandleFunc("POST /app/open", func(w http.ResponseWriter, r *http.Request) {
+		u := r.URL.Query().Get("url")
+		if !safeLink(u) {
+			w.WriteHeader(http.StatusForbidden)
+			return
+		}
+		openURL(u)
+		w.WriteHeader(http.StatusNoContent)
+	})
 	mux.HandleFunc("POST /app/open-steam", func(w http.ResponseWriter, r *http.Request) {
 		openURL("steam://open/downloads")
 		w.WriteHeader(http.StatusNoContent)

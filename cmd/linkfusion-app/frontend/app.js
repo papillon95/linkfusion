@@ -967,5 +967,28 @@ async function init() {
   show(currentPage());
   setInterval(tick, 1000);
   setInterval(loadIfaces, 5000);
+  checkUpdate();
+  setInterval(checkUpdate, 6 * 3600 * 1000);
+}
+
+// ---------- 新版本提醒 ----------
+async function checkUpdate() {
+  const bar = $("#update-bar");
+  let u;
+  try {
+    const r = await fetch("/app/update");
+    if (!r.ok) return;
+    u = await r.json();
+  } catch { return; }
+  if (!u.newer || localStorage.getItem("lf-skip-update") === u.latest) { bar.hidden = true; return; }
+  const open = (url) => fetch("/app/open?url=" + encodeURIComponent(url), { method: "POST" });
+  const actions = el("div", { class: "actions left" },
+    u.download ? el("button", { class: "btn primary", onclick: () => open(u.download) }, "下载新版") : null,
+    u.page ? el("button", { class: "btn", onclick: () => open(u.page) }, "看看改了什么") : null,
+    el("button", { class: "btn ghost", onclick: () => { localStorage.setItem("lf-skip-update", u.latest); bar.hidden = true; } }, "这个版本先不更新"));
+  bar.replaceChildren(el("div", {},
+    el("h4", {}, `有新版本 ${u.latest}（你现在用的是 ${u.current}）`),
+    el("p", {}, "下载后直接安装即可覆盖旧版，设置会保留。"), actions));
+  bar.hidden = false;
 }
 init();
