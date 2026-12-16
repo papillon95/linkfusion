@@ -19,6 +19,22 @@ const (
 	MacLogPath  = "/Library/Logs/LinkFusion.log"
 )
 
+// LogPath is where the background service writes its log: the macOS
+// launchd log, or service.log next to the Windows machine configuration
+// (a Windows service has no console). Empty elsewhere.
+func LogPath(goos, programData string) string {
+	switch goos {
+	case "darwin":
+		return MacLogPath
+	case "windows":
+		if programData == "" {
+			programData = `C:\ProgramData`
+		}
+		return programData + `\LinkFusion\service.log`
+	}
+	return ""
+}
+
 // ErrUnsupported means this platform has no service support.
 var ErrUnsupported = errors.New("running as a service is supported on macOS and Windows only")
 

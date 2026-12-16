@@ -7,6 +7,7 @@ import (
 	"net"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -153,6 +154,9 @@ func TestSecondInstanceRefused(t *testing.T) {
 	cl, _, _ := setup(t)
 	if _, err := Listen(cl.Path, false); err == nil || !strings.Contains(err.Error(), "already running") {
 		t.Fatalf("want refusal, got %v", err)
+	}
+	if runtime.GOOS == "windows" {
+		return // access is set by the socket's ACL, not by mode bits
 	}
 	fi, err := os.Stat(cl.Path)
 	if err != nil || fi.Mode().Perm() != 0o600 {

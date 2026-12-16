@@ -130,7 +130,8 @@ func SocketPath(machine bool) string {
 }
 
 // Listen opens the API socket at path, replacing a stale one. For the
-// machine-wide socket on macOS only root and the admin group may connect.
+// machine-wide socket on macOS only root and the admin group may connect;
+// on Windows administrators and signed-in users may.
 func Listen(path string, machine bool) (net.Listener, error) {
 	if c, err := net.DialTimeout("unix", path, 500*time.Millisecond); err == nil {
 		c.Close()
@@ -151,6 +152,11 @@ func Listen(path string, machine bool) (net.Listener, error) {
 			os.Chown(path, 0, adminGID)
 		}
 		if err := os.Chmod(path, mode); err != nil {
+			ln.Close()
+			return nil, err
+		}
+	} else if machine {
+		if err := secureMachineSocket(path); err != nil {
 			ln.Close()
 			return nil, err
 		}

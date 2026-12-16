@@ -10,7 +10,6 @@ import (
 	"net"
 	"net/netip"
 	"strconv"
-	"syscall"
 	"time"
 )
 
@@ -217,14 +216,23 @@ func replyCode(err error) byte {
 	switch {
 	case errors.Is(err, ErrRejected):
 		return repNotAllowed
-	case errors.Is(err, syscall.ECONNREFUSED):
+	case isAny(err, errRefused):
 		return repRefused
-	case errors.Is(err, syscall.ENETUNREACH):
+	case isAny(err, errNetUnreach):
 		return repNetUnreach
-	case errors.As(err, &dnsErr), errors.Is(err, syscall.EHOSTUNREACH), errors.Is(err, context.DeadlineExceeded):
+	case errors.As(err, &dnsErr), isAny(err, errHostUnreach), errors.Is(err, context.DeadlineExceeded):
 		return repHostUnreach
 	}
 	return repFailure
+}
+
+func isAny(err error, targets []error) bool {
+	for _, t := range targets {
+		if errors.Is(err, t) {
+			return true
+		}
+	}
+	return false
 }
 
 // associate runs a UDP ASSOCIATE: a local UDP relay socket that lives as

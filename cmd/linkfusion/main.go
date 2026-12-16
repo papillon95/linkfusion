@@ -19,10 +19,12 @@ import (
 	"errors"
 	"flag"
 	"fmt"
+	"io"
 	"log/slog"
 	"os"
 	"os/signal"
 	"path/filepath"
+	"runtime"
 	"syscall"
 	"time"
 
@@ -126,6 +128,29 @@ func defaultConfigPath(machine bool) string {
 }
 
 func newLogger(level string, verbose bool) *slog.Logger {
+	return newLoggerTo(os.Stderr, level, verbose)
+}
+
+// serviceLog opens the Windows service's log file (a service has no
+// console), starting it afresh once it passes 4 MB. Nil elsewhere.
+func serviceLog(machine bool) io.Writer {
+	if !machine || runtime.GOOS != "windows" {
+		return nil
+	}
+	p := service.LogPath(runtime.GOOS, os.Getenv("ProgramData"))
+	os.MkdirAll(filepath.Dir(p), 0o755)
+	flag := os.O_CREATE | os.O_WRONLY | os.O_APPEND
+	if fi, err := os.Stat(p); err == nil && fi.Size() > 4<<20 {
+		flag |= os.O_TRUNC
+	}
+	f, err := os.OpenFile(p, flag, 0o644)
+	if err != nil {
+		return nil
+	}
+	return f
+}
+
+func newLoggerTo(w io.Writer, level string, verbose bool) *slog.Logger {
 	l := slog.LevelInfo
 	switch level {
 	case "debug":
@@ -138,7 +163,7 @@ func newLogger(level string, verbose bool) *slog.Logger {
 	if verbose {
 		l = slog.LevelDebug
 	}
-	log := slog.New(slog.NewTextHandler(os.Stderr, &slog.HandlerOptions{Level: l}))
+	log := slog.New(slog.NewTextHandler(w, &slog.HandlerOptions{Level: l}))
 	slog.SetDefault(log)
 	return log
 }
@@ -188,6 +213,9 @@ func cmdRun(args []string) error {
 		return flagErr
 	}
 	log := newLogger(cfg.LogLevel, *verbose)
+	if w := serviceLog(c.machine); w != nil {
+		log = newLoggerTo(io.MultiWriter(os.Stderr, w), cfg.LogLevel, *verbose)
+	}
 
 	run := func(ctx context.Context) error {
 		m := core.NewManagerWith(cfg, c.path(), c.stateDir(), c.machine, version, log)

@@ -36,6 +36,7 @@ type Layout struct {
 	Links      []string // symlinks to delete if they point into App
 	Files      []string // single files to delete
 	ConfigDirs []string // configuration and state folders, machine and user
+	CacheDirs  []string // caches, deleted even when the configuration is kept
 	Receipt    string   // macOS package receipt id to forget, or ""
 }
 
@@ -94,6 +95,9 @@ func removeFiles(l Layout, o Options) error {
 		for _, d := range l.ConfigDirs {
 			rm(d, true)
 		}
+	}
+	for _, d := range l.CacheDirs {
+		rm(d, true)
 	}
 	rm(l.App, true)
 	return errors.Join(errs...)

@@ -64,6 +64,8 @@ func main() {
 		Mac: application.MacOptions{
 			ActivationPolicy: application.ActivationPolicyAccessory, // menu bar app, no Dock icon
 		},
+		// The browser engine's cache: in our own folder, so uninstalling removes it.
+		Windows: application.WindowsOptions{WebviewUserDataPath: webviewDataDir()},
 		SingleInstance: &application.SingleInstanceOptions{
 			UniqueID: "com.linkfusion.app",
 			OnSecondInstanceLaunch: func(application.SecondInstanceData) {
@@ -258,4 +260,16 @@ func exportIcons(dir string) error {
 		}
 	}
 	return nil
+}
+
+// webviewDataDir is where WebView2 keeps its cache on Windows:
+// %LOCALAPPDATA%\LinkFusion\WebView2 (Wails would use %APPDATA%\LinkFusion.exe).
+func webviewDataDir() string {
+	if runtime.GOOS != "windows" {
+		return ""
+	}
+	if d, err := os.UserCacheDir(); err == nil {
+		return filepath.Join(d, "LinkFusion", "WebView2")
+	}
+	return ""
 }

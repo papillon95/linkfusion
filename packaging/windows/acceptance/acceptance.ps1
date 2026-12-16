@@ -120,7 +120,7 @@ function Snap([string]$name) {
     Get-NetIPInterface -AddressFamily IPv4 -ErrorAction SilentlyContinue | ForEach-Object { '{0} metric={1}' -f $_.InterfaceAlias, $_.InterfaceMetric } |
         Sort-Object | Set-Content -Encoding UTF8 (Join-Path $d 'metrics.txt')
     $things = @()
-    foreach ($pth in @($dir, $machineCfg, $userCfg, $shortcut)) { $things += ('{0} exists={1}' -f $pth, (Test-Path $pth)) }
+    foreach ($pth in @($dir, $machineCfg, $userCfg, $shortcut, (Join-Path $env:APPDATA 'LinkFusion.exe'), (Join-Path $env:LOCALAPPDATA 'LinkFusion'))) { $things += ('{0} exists={1}' -f $pth, (Test-Path $pth)) }
     $things += ('uninstall key exists={0}' -f (Test-Path $uninstKey))
     $things += ('service: {0}' -f ((Get-Service -Name LinkFusion -ErrorAction SilentlyContinue | ForEach-Object { $_.Status }) -join ''))
     $things += ('wintun driver packages: {0}' -f ((pnputil /enum-drivers | Select-String -SimpleMatch 'wintun.inf').Count))
@@ -175,6 +175,16 @@ $reg = Get-ItemProperty $uninstKey -ErrorAction SilentlyContinue
 Check '1.6' '“已安装的应用”里有登记' ([bool]$reg) $(if ($reg) { "$($reg.DisplayName) $($reg.DisplayVersion)" } else { '' })
 
 # =====================================================================
+if ($CI) {
+    # 无人值守：服务改用详细日志，出问题时 service.log 里能看到每个连接
+    $cfgPath = Join-Path $machineCfg 'config.json'
+    $j = Get-Content -Raw $cfgPath | ConvertFrom-Json
+    $j | Add-Member -NotePropertyName logLevel -NotePropertyValue 'debug' -Force
+    $j | ConvertTo-Json -Depth 20 | Set-Content -Encoding UTF8 $cfgPath
+    Restart-Service LinkFusion
+}
+$svcLog = Join-Path $machineCfg 'service.log'
+
 Step '2. 后台服务与代理'
 $st = $null
 $ok = Wait-Until { $script:st = Get-LFStatus; $script:st -and $script:st.running } 20
@@ -192,6 +202,30 @@ Check '2.5' '经 HTTP 代理访问 apple.com' ($c -match '^(200|301|302)$') "HTT
 $sp = Test-Spread @('-x', "socks5h://$socks") 'proxy'
 $used = @($sp.Seen.Keys | Where-Object { $sp.Seen[$_].Active -gt 0 -or $sp.Seen[$_].Rx -gt 100KB })
 Check '2.6' '8 个并行下载分到了多条线路' ($used.Count -ge [Math]::Min(2, $healthy.Count)) $sp.Text
+# 窗口程序不带管理员权限运行，必须能连上服务（否则会悄悄自己起一个引擎，和服务抢端口）
+$sock = Join-Path $machineCfg 'control.sock'
+$acl = (Get-Acl -LiteralPath $sock -ErrorAction SilentlyContinue).Access | Where-Object { "$($_.IdentityReference)" -match 'INTERACTIVE' -and "$($_.FileSystemRights)" -match 'Write|FullControl|Modify' }
+Check '2.7' '普通用户（不提权）有权连接服务' ([bool]$acl) ((((Get-Acl -LiteralPath $sock -ErrorAction SilentlyContinue).Access) | ForEach-Object { '{0}:{1}' -f $_.IdentityReference, $_.FileSystemRights }) -join '；')
+if ($CI) {
+    # 云电脑上临时建一个普通用户，用它真的连一次服务（随机密码，用完即删）
+    $u = 'lfstd' + (Get-Random -Maximum 99999)
+    $pw = (-join ((65..90) + (97..122) + (48..57) | Get-Random -Count 24 | ForEach-Object { [char]$_ })) + 'a1!'
+    $sec = ConvertTo-SecureString $pw -AsPlainText -Force
+    try {
+        New-LocalUser -Name $u -Password $sec -AccountNeverExpires -ErrorAction Stop | Out-Null
+        $o = 'C:\Users\Public\lf-ctl.txt'
+        Remove-Item $o, "$o.err" -ErrorAction SilentlyContinue
+        $p = Start-Process -FilePath $cli -ArgumentList @('ctl', 'status', '-json') -Credential (New-Object PSCredential($u, $sec)) `
+            -WorkingDirectory 'C:\Users\Public' -RedirectStandardOutput $o -RedirectStandardError "$o.err" -PassThru -Wait -ErrorAction Stop
+        $txt = (Get-Content $o -Raw -ErrorAction SilentlyContinue)
+        Check '2.8' '以普通用户身份连上服务' ($p.ExitCode -eq 0 -and $txt -match '"running"') ("退出码 {0} {1}" -f $p.ExitCode, ((Get-Content "$o.err" -Raw -ErrorAction SilentlyContinue) -replace '\s+', ' '))
+    } catch {
+        Note '2.8' '以普通用户身份连上服务' "无法以普通用户启动程序，跳过：$($_.Exception.Message)"
+    } finally {
+        Remove-LocalUser -Name $u -ErrorAction SilentlyContinue
+        Get-CimInstance Win32_UserProfile -ErrorAction SilentlyContinue | Where-Object { $_.LocalPath -like "*\$u" } | Remove-CimInstance -ErrorAction SilentlyContinue
+    }
+}
 
 # =====================================================================
 Step '3. 体检、诊断报告、Clash 配置'
@@ -252,6 +286,23 @@ if ($on) {
     Check '5.4' 'DNS 由 LinkFusion 接管（返回 198.18.x.x 假地址）' ("$ip" -match '^198\.(18|19)\.') "www.apple.com → $ip"
     $c = Http-Code @('--noproxy', '*')
     Check '5.5' '不设代理的程序也能上网' ($c -match '^(200|301|302)$') "HTTP $c"
+    if ($c -notmatch '^(200|301|302)$' -or "$ip" -notmatch '^198\.(18|19)\.') {
+        # 现场信息：路由、网卡、DNS、直连测试，写到 tun-diag.txt
+        $diagFile = Join-Path $out 'tun-diag.txt'
+        & {
+            '== route print -4'; route print -4
+            '== Get-NetIPInterface'; Get-NetIPInterface -AddressFamily IPv4 | Format-Table -AutoSize | Out-String -Width 300
+            '== Get-NetAdapter'; Get-NetAdapter -IncludeHidden | Format-Table Name, InterfaceDescription, Status, MediaConnectionState, ifIndex -AutoSize | Out-String -Width 300
+            '== Get-NetIPAddress LinkFusion'; Get-NetIPAddress -InterfaceAlias $st.tun -ErrorAction SilentlyContinue | Format-List | Out-String
+            '== Get-DnsClientServerAddress'; Get-DnsClientServerAddress -AddressFamily IPv4 | Format-Table -AutoSize | Out-String -Width 300
+            '== Find-NetRoute 1.1.1.1'; Find-NetRoute -RemoteIPAddress 1.1.1.1 -ErrorAction SilentlyContinue | Format-List | Out-String
+            '== Resolve-DnsName via 198.18.0.2'; Resolve-DnsName -Name www.apple.com -Type A -Server 198.18.0.2 -DnsOnly -QuickTimeout -ErrorAction Continue 2>&1 | Out-String
+            '== curl -v http://1.1.1.1/'; & $curl -v -s -o NUL -m 10 --noproxy '*' http://1.1.1.1/ 2>&1
+            '== ping 198.18.0.2'; ping -n 2 -w 1000 198.18.0.2
+            '== ctl status'; & $cli ctl status -json 2>&1
+        } *>&1 | Out-File -Encoding UTF8 $diagFile
+        Note '5.5a' '虚拟网卡现场信息' 'tun-diag.txt'
+    }
     $sp = Test-Spread @('--noproxy', '*') 'tun'
     $used = @($sp.Seen.Keys | Where-Object { $sp.Seen[$_].Active -gt 0 -or $sp.Seen[$_].Rx -gt 100KB })
     Check '5.6' '不设代理的 8 个下载分到了多条线路' ($used.Count -ge [Math]::Min(2, $healthy.Count)) $sp.Text
@@ -281,6 +332,8 @@ if ($on) {
 }
 
 # =====================================================================
+if (Test-Path $svcLog) { Copy-Item $svcLog (Join-Path $out 'service.log') -Force }
+
 Step '6. 界面（需要你看一眼）'
 if ($CI) {
     # 无人值守：只确认窗口程序能启动并保持运行（需要 WebView2）
@@ -319,6 +372,17 @@ $un = Join-Path $dir 'LinkFusion-Setup.exe'
 Check '7.1' '卸载程序退出码为 0' ($LASTEXITCODE -eq 0) "退出码 $LASTEXITCODE"
 $gone = Wait-Until { -not (Test-Path $dir) } 90
 Check '7.2' '安装目录已删除' $gone $dir
+if (-not $gone) {
+    $left = Join-Path $out 'uninstall-leftover.txt'
+    & {
+        '== 剩下的文件'; Get-ChildItem -Recurse -Force -LiteralPath $dir -ErrorAction SilentlyContinue | ForEach-Object { $_.FullName }
+        '== 用到这些文件的进程'
+        Get-Process | Where-Object { try { $_.Path -like "$dir*" -or ($_.Modules | Where-Object { $_.FileName -like "$dir*" }) } catch { $false } } |
+            ForEach-Object { '{0} {1} {2}' -f $_.Id, $_.Name, $_.Path }
+        '== LinkFusion-uninstall.log'; Get-Content (Join-Path $env:TEMP 'LinkFusion-uninstall.log') -ErrorAction SilentlyContinue
+    } *>&1 | Out-File -Encoding UTF8 $left
+    Get-Content $left | Out-Host
+}
 Check '7.3' '服务已删除' (-not (Get-Service LinkFusion -ErrorAction SilentlyContinue)) ''
 Check '7.4' '没有残留进程' (-not (Get-Process -Name LinkFusion, linkfusion-cli -ErrorAction SilentlyContinue)) ''
 Start-Sleep -Seconds 2

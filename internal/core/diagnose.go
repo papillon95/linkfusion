@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"io"
+	"os"
 	"runtime"
 
 	"linkfusion/internal/config"
@@ -80,8 +81,8 @@ func (m *Manager) WriteReport(ctx context.Context, w io.Writer) error {
 		st = m.Status()
 	}
 	logPath := ""
-	if m.Service && runtime.GOOS == "darwin" {
-		logPath = service.MacLogPath
+	if m.Service {
+		logPath = service.LogPath(runtime.GOOS, os.Getenv("ProgramData"))
 	}
 	return diag.WriteZip(w, diag.Bundle{Version: m.Version, Health: h, ConfigPath: m.ConfigPath,
 		StateDir: m.StateDir, Status: st, LogPath: logPath})

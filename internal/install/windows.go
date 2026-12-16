@@ -50,6 +50,11 @@ func WinLayout() Layout {
 	l := Layout{App: WinDir(), Files: []string{winShortcut()}, ConfigDirs: []string{config.Dir(true)}}
 	if d, err := os.UserConfigDir(); err == nil {
 		l.ConfigDirs = append(l.ConfigDirs, filepath.Join(d, "LinkFusion"))
+		// WebView2's cache from earlier builds, when Wails chose the place.
+		l.CacheDirs = append(l.CacheDirs, filepath.Join(d, WinAppExe))
+	}
+	if d, err := os.UserCacheDir(); err == nil {
+		l.CacheDirs = append(l.CacheDirs, filepath.Join(d, "LinkFusion"))
 	}
 	return l
 }
@@ -234,9 +239,14 @@ func UninstallWindows(o Options) error {
 	for _, e := range entries {
 		os.RemoveAll(filepath.Join(dir, e.Name()))
 	}
+	// If the folder outlives the minute, say why in %TEMP%\LinkFusion-uninstall.log.
 	script := "for($i=0;$i -lt 120;$i++){Start-Sleep -Milliseconds 500;" +
 		"Remove-Item -Recurse -Force -LiteralPath " + psQuote(dir) + " -ErrorAction SilentlyContinue;" +
-		"if(-not (Test-Path -LiteralPath " + psQuote(dir) + ")){break}}"
+		"if(-not (Test-Path -LiteralPath " + psQuote(dir) + ")){break}};" +
+		"if(Test-Path -LiteralPath " + psQuote(dir) + "){$l=Join-Path $env:TEMP 'LinkFusion-uninstall.log';" +
+		"(Get-Date).ToString('s')+' could not remove '+" + psQuote(dir) + "|Out-File -Encoding utf8 $l;" +
+		"Get-ChildItem -Recurse -Force -LiteralPath " + psQuote(dir) + "|ForEach-Object{$_.FullName}|Out-File -Append -Encoding utf8 $l;" +
+		"$Error|Select-Object -First 5|ForEach-Object{$_.ToString()}|Out-File -Append -Encoding utf8 $l}"
 	c := hidden("powershell", "-NoProfile", "-NonInteractive", "-WindowStyle", "Hidden", "-Command", script)
 	c.SysProcAttr.CreationFlags |= 0x00000008 // DETACHED_PROCESS
 	if err := c.Start(); err != nil {
