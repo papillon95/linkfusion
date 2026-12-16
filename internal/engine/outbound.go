@@ -53,7 +53,9 @@ type NICOutbound struct {
 func NewNICOutbound(i nic.Interface, opts DNSOptions) *NICOutbound {
 	o := &NICOutbound{nic: i}
 	tcp := func(ip net.IP) *net.Dialer {
-		return &net.Dialer{Timeout: 10 * time.Second, KeepAlive: 30 * time.Second,
+		// Up to three addresses are tried within the scheduler's attempt
+		// time, so one that does not answer must not use it all.
+		return &net.Dialer{Timeout: 3 * time.Second, KeepAlive: 30 * time.Second,
 			LocalAddr: &net.TCPAddr{IP: ip}, Control: i.Control()}
 	}
 	udp := func(ip net.IP) *net.Dialer {

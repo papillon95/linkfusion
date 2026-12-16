@@ -16,6 +16,7 @@ type fakeOut struct {
 	name     string
 	failHost string // dials to this host fail
 	down     bool   // every dial fails
+	hang     bool   // dials never answer, like a network that drops packets
 	dials    atomic.Int64
 }
 
@@ -24,6 +25,10 @@ func (f *fakeOut) Name() string { return f.name }
 func (f *fakeOut) DialContext(ctx context.Context, network, address string) (net.Conn, error) {
 	f.dials.Add(1)
 	host, _, _ := net.SplitHostPort(address)
+	if f.hang {
+		<-ctx.Done()
+		return nil, ctx.Err()
+	}
 	if f.down || host == f.failHost {
 		return nil, errors.New("refused")
 	}
@@ -344,5 +349,60 @@ func TestBusyLinkNotMarkedDownBySlowProbes(t *testing.T) {
 	s.applyProbe(l, false, 0)
 	if l.healthy.Load() {
 		t.Fatal("an idle link that fails its probes should be marked down")
+	}
+}
+
+// A link that silently drops the connection attempt must not use up the
+// time a program waits: the next link gets its turn after attemptTimeout.
+func TestHangingLinkFailsOverInTime(t *testing.T) {
+	a, b := &fakeOut{name: "a", hang: true}, &fakeOut{name: "b"}
+	s := newSched(Options{}, a, b)
+	s.pick("warm", nil).release() // the next pick starts with a
+	for i := 0; i < 2; i++ {
+		ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+		t0 := time.Now()
+		c, err := s.DialContext(ctx, "tcp", "cdn.example:443")
+		cancel()
+		if err != nil {
+			t.Fatalf("dial failed although link b works: %v", err)
+		}
+		c.Close()
+		if d := time.Since(t0); d > attemptTimeout+2*time.Second {
+			t.Fatalf("took %v to fail over", d)
+		}
+	}
+	if a.dials.Load() == 0 {
+		t.Skip("link a was never tried first")
+	}
+}
+
+type fakePacketOut struct {
+	fakeOut
+	pc net.PacketConn
+}
+
+func (f *fakePacketOut) ListenPacket(ctx context.Context) (net.PacketConn, error) { return f.pc, nil }
+
+// UDP flows (games, QUIC) stuck on a link that went down are closed too, so
+// the next packet opens a new flow over a working link.
+func TestStalledUDPClosedWhenLinkDown(t *testing.T) {
+	pc, err := net.ListenPacket("udp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	f := &fakePacketOut{fakeOut: fakeOut{name: "phone"}, pc: pc}
+	s := New([]Outbound{f}, Options{Log: quiet()})
+	u, err := s.ListenPacket(context.Background(), "", "game.example")
+	if err != nil {
+		t.Fatal(err)
+	}
+	l := s.all()[0]
+	l.healthy.Store(false)
+	s.unstick(time.Now().Add(stallDown + time.Second))
+	if a := perLink(s)["phone"]; a != 0 {
+		t.Fatalf("UDP socket still open on the dead link (active %d)", a)
+	}
+	if _, _, err := u.ReadFrom(make([]byte, 10)); err == nil {
+		t.Fatal("read from a closed UDP socket succeeded")
 	}
 }

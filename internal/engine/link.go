@@ -26,16 +26,23 @@ type Link struct {
 	probeFails     int
 	probationUntil time.Time
 	rtt            time.Duration
-	open           map[*countingConn]struct{} // TCP connections not yet closed
+	open           map[stallable]struct{} // TCP and UDP sockets not yet closed
+}
+
+// stallable is an open socket on a link: it can be closed, and says when
+// it last received data.
+type stallable interface {
+	Close() error
+	lastData() int64
 }
 
 // track remembers c until it is closed, so that connections stuck on a
 // link that went down can be closed (see closeStalled).
-func (l *Link) track(c *countingConn) {
-	c.lastRead.Store(time.Now().UnixNano())
+func (l *Link) track(c stallable, last *atomic.Int64) {
+	last.Store(time.Now().UnixNano())
 	l.mu.Lock()
 	if l.open == nil {
-		l.open = map[*countingConn]struct{}{}
+		l.open = map[stallable]struct{}{}
 	}
 	l.open[c] = struct{}{}
 	l.mu.Unlock()
@@ -47,10 +54,10 @@ func (l *Link) track(c *countingConn) {
 // closed, the program retries at once and gets a working link.
 func (l *Link) closeStalled(idle time.Duration, now time.Time) int {
 	cut := now.Add(-idle).UnixNano()
-	var stalled []*countingConn
+	var stalled []stallable
 	l.mu.Lock()
 	for c := range l.open {
-		if c.lastRead.Load() < cut {
+		if c.lastData() < cut {
 			stalled = append(stalled, c)
 		}
 	}
@@ -121,9 +128,7 @@ func (c *countingConn) Write(p []byte) (int, error) {
 func (c *countingConn) Close() error {
 	c.once.Do(func() {
 		c.l.release()
-		c.l.mu.Lock()
-		delete(c.l.open, c)
-		c.l.mu.Unlock()
+		c.l.untrack(c)
 	})
 	return c.Conn.Close()
 }
@@ -133,6 +138,14 @@ func (c *countingConn) CloseWrite() error {
 		return cw.CloseWrite()
 	}
 	return nil
+}
+
+func (c *countingConn) lastData() int64 { return c.lastRead.Load() }
+
+func (l *Link) untrack(c stallable) {
+	l.mu.Lock()
+	delete(l.open, c)
+	l.mu.Unlock()
 }
 
 // Link returns the name of the link this connection uses.
@@ -149,13 +162,19 @@ func LinkOf(c net.Conn) string {
 // countingPacketConn is countingConn for UDP.
 type countingPacketConn struct {
 	net.PacketConn
-	l    *Link
-	once sync.Once
+	l        *Link
+	once     sync.Once
+	lastRead atomic.Int64
 }
+
+func (c *countingPacketConn) lastData() int64 { return c.lastRead.Load() }
 
 func (c *countingPacketConn) ReadFrom(p []byte) (int, net.Addr, error) {
 	n, a, err := c.PacketConn.ReadFrom(p)
-	c.l.rx.Add(uint64(n))
+	if n > 0 {
+		c.l.rx.Add(uint64(n))
+		c.lastRead.Store(time.Now().UnixNano())
+	}
 	return n, a, err
 }
 
@@ -166,7 +185,10 @@ func (c *countingPacketConn) WriteTo(p []byte, a net.Addr) (int, error) {
 }
 
 func (c *countingPacketConn) Close() error {
-	c.once.Do(c.l.release)
+	c.once.Do(func() {
+		c.l.release()
+		c.l.untrack(c)
+	})
 	return c.PacketConn.Close()
 }
 

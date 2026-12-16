@@ -44,7 +44,7 @@ func DefaultOptions() Options {
 	return Options{
 		Adaptive:      true,
 		RestrictAfter: 3,
-		RestrictFor:   24 * time.Hour,
+		RestrictFor:   30 * time.Minute,
 		ProbeTargets:  []string{"1.1.1.1:443", "223.5.5.5:443"},
 		ProbeInterval: 2 * time.Second,
 		ProbeTimeout:  1500 * time.Millisecond,
@@ -96,6 +96,9 @@ const (
 	// working, so a probe that times out on it (a saturated phone link can
 	// be slow to answer) does not count against it.
 	busyRate = 32 << 10
+	// attemptTimeout is the most one link may take to connect before the
+	// next link is tried. A working link connects in well under a second.
+	attemptTimeout = 6 * time.Second
 	// minShare keeps every link at no less than this fraction of the best
 	// link's capacity, so a slow link still gets some connections and its
 	// estimate can recover.
@@ -228,12 +231,17 @@ func (s *Scheduler) DialContext(ctx context.Context, network, address string) (n
 		if l == nil {
 			break
 		}
-		c, err := l.Out.DialContext(ctx, network, address)
+		// Not all the time there is on one link: a link that cannot reach
+		// this host must leave time to try the next before the program
+		// gives up.
+		actx, cancel := context.WithTimeout(ctx, attemptTimeout)
+		c, err := l.Out.DialContext(actx, network, address)
+		cancel()
 		if err == nil {
 			l.conns.Add(1)
 			s.noteSuccess(host, l)
 			cc := &countingConn{Conn: c, l: l}
-			l.track(cc)
+			l.track(cc, &cc.lastRead)
 			return cc, nil
 		}
 		l.release()
@@ -268,7 +276,7 @@ func (s *Scheduler) DialOn(ctx context.Context, name, network, address string) (
 	}
 	l.conns.Add(1)
 	cc := &countingConn{Conn: c, l: l}
-	l.track(cc)
+	l.track(cc, &cc.lastRead)
 	return cc, nil
 }
 
@@ -333,7 +341,9 @@ func (s *Scheduler) ListenPacket(ctx context.Context, name, host string) (*UDPLi
 		return nil, fmt.Errorf("%s: %w", l.Out.Name(), err)
 	}
 	l.conns.Add(1)
-	return &UDPLink{PacketConn: &countingPacketConn{PacketConn: pc, l: l}, out: l.Out}, nil
+	cp := &countingPacketConn{PacketConn: pc, l: l}
+	l.track(cp, &cp.lastRead)
+	return &UDPLink{PacketConn: cp, out: l.Out}, nil
 }
 
 // pick returns the untried, unrestricted link with the fewest active
