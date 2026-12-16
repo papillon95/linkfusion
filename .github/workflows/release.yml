@@ -1,0 +1,81 @@
+# 发布：推送版本标签（例如 git tag v0.7.0 && git push origin v0.7.0）后自动
+# 1) 在 macOS 上打 pkg，在 Linux 上交叉编译两个 Windows 安装包；
+# 2) 如果仓库设置了 COS_SECRET_ID / COS_SECRET_KEY 两个 Secret，上传到腾讯云 COS 并更新 latest.json
+#    （软件靠它提示新版本）；没有设置就跳过这步；
+# 3) 建 GitHub Release（测试版），附上安装包、下载表和 SHA-256。
+# 标签必须和代码里的版本号一致（cmd/linkfusion/main.go 的 version）。
+name: Release
+
+on:
+  push:
+    tags: ['v*']
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  mac:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: go.mod
+      - run: bash scripts/build-mac-pkg.sh
+      - uses: actions/upload-artifact@v6
+        with:
+          name: mac
+          path: dist/LinkFusion-*.pkg
+
+  windows:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: go.mod
+      - run: bash scripts/build-windows-setup.sh
+      - uses: actions/upload-artifact@v6
+        with:
+          name: windows
+          path: dist/LinkFusion-Setup-*.exe
+
+  release:
+    needs: [mac, windows]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - name: 核对版本号
+        if: startsWith(github.ref, 'refs/tags/')
+        run: |
+          v=$(grep -m1 'var version' cmd/linkfusion/main.go | sed -E 's/.*"(.*)".*/\1/')
+          [ "v$v" = "${GITHUB_REF_NAME}" ] || { echo "标签 ${GITHUB_REF_NAME} 和代码版本 $v 不一致"; exit 1; }
+      - uses: actions/download-artifact@v7
+        with:
+          path: dist
+          merge-multiple: true
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 22
+      - name: 上传到腾讯云 COS
+        env:
+          COS_SECRET_ID: ${{ secrets.COS_SECRET_ID }}
+          COS_SECRET_KEY: ${{ secrets.COS_SECRET_KEY }}
+        run: |
+          if [ -z "$COS_SECRET_ID" ]; then echo "没有设置 COS 密钥，跳过上传"; exit 0; fi
+          npm install --no-save --prefix "$RUNNER_TEMP/cos" cos-nodejs-sdk-v5@2
+          COS_SDK_PATH="$RUNNER_TEMP/cos/node_modules/cos-nodejs-sdk-v5" node scripts/upload-cos.mjs
+      - name: 生成说明
+        run: node scripts/release-notes.mjs > "$RUNNER_TEMP/notes.md"
+      - name: 建 Release
+        if: startsWith(github.ref, 'refs/tags/')
+        uses: softprops/action-gh-release@v2
+        with:
+          name: LinkFusion ${{ github.ref_name }}（测试版）
+          body_path: ${{ runner.temp }}/notes.md
+          prerelease: true
+          generate_release_notes: true
+          files: |
+            dist/LinkFusion-*.pkg
+            dist/LinkFusion-Setup-*.exe

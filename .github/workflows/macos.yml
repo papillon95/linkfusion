@@ -1,0 +1,46 @@
+# Mac 自动测试：在 GitHub 的 macOS 云电脑（Apple 芯片）上跑单元测试，
+# 构建 pkg，再无人值守地安装 → 代理 → 虚拟网卡 → 卸载并核对还原。
+name: macOS
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    name: 单元测试和验收
+    runs-on: macos-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: go.mod
+      - name: go vet
+        run: go vet ./...
+        env: { CGO_CFLAGS: -mmacosx-version-min=13.0, CGO_LDFLAGS: -mmacosx-version-min=13.0 }
+      - name: go test
+        run: go test ./...
+        env: { CGO_CFLAGS: -mmacosx-version-min=13.0, CGO_LDFLAGS: -mmacosx-version-min=13.0 }
+      - name: 构建安装包
+        run: bash scripts/build-mac-pkg.sh
+      - name: 验收
+        run: sudo OUT=results-mac bash packaging/macos/ci-acceptance.sh dist/LinkFusion-*.pkg
+      - name: 结果摘要
+        if: always()
+        run: |
+          if [ -f results-mac/results.tsv ]; then
+            { echo "## Mac 验收结果"; echo '```'; column -t -s $'\t' results-mac/results.tsv; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+          fi
+      - name: 上传验收结果
+        if: always()
+        uses: actions/upload-artifact@v6
+        with:
+          name: acceptance-mac
+          path: results-mac
+          if-no-files-found: warn

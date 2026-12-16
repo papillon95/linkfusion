@@ -71,7 +71,7 @@ a28356e66d93bbe4e7b4b16cdb1ec8ddd5fcd6b511b8b9cbad9d815c16886d72  LinkFusion-Set
 - **Mac**：双击 .pkg 提示“无法打开，因为无法验证开发者”时，点“好”，然后打开“系统设置 → 隐私与安全性”，往下翻到“已阻止打开 LinkFusion…”，点“仍要打开”，输入开机密码。（也可以在 Finder 里按住 Control 点安装包 → 打开。）
 - **Windows**：出现蓝色的“Windows 已保护你的电脑”时，点“更多信息”，再点“仍要运行”。杀毒软件如果提示，选择“允许”。LinkFusion 需要管理员权限，是因为加速时要创建虚拟网卡、修改路由。
 
-想确认下载的文件没被改过，可以对比下面“下载”一节的 SHA-256：Mac 在“终端”里运行 `shasum -a 256 文件名`，Windows 在 PowerShell 里运行 `Get-FileHash 文件名`。
+想确认下载的文件没被改过，可以对比上面“下载”一节的 SHA-256：Mac 在“终端”里运行 `shasum -a 256 文件名`，Windows 在 PowerShell 里运行 `Get-FileHash 文件名`。
 
 ## 安装与卸载
 
