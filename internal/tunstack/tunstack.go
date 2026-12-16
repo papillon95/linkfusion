@@ -190,8 +190,8 @@ func (st *Stack) toDevice(ctx context.Context) {
 	}
 }
 
-// Close stops the stack. The caller closes the device, which ends the
-// reading goroutine.
+// Close stops the stack. Close the device first: that ends the reading
+// goroutine, which Close waits for (at most 3 seconds).
 func (st *Stack) Close() {
 	st.cancel()
 	st.ep.Close()

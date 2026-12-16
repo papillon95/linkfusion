@@ -322,17 +322,16 @@ func cmdRestore(args []string) error {
 	var c common
 	c.register(fs)
 	fs.Parse(args)
+	// Both, even if one fails: a failed proxy restore must not leave the
+	// routes and DNS changed.
 	m := sysproxy.New(c.stateDir())
-	done, err := m.Recover()
-	if err != nil {
-		return err
-	}
+	done, perr := m.Recover()
 	if done {
 		fmt.Println("System proxy settings restored.")
 	}
 	t := tunmode.New(c.stateDir())
-	tdone, err := t.Recover()
-	if err != nil {
+	tdone, terr := t.Recover()
+	if err := errors.Join(perr, terr); err != nil {
 		return err
 	}
 	if tdone {

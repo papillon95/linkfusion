@@ -6,6 +6,7 @@
 package fakeip
 
 import (
+	"crypto/rand"
 	"encoding/binary"
 	"errors"
 	"net/netip"
@@ -43,7 +44,16 @@ func NewPool(size int) *Pool {
 	if size > 0 && uint32(size) < total {
 		total = uint32(size)
 	}
-	return &Pool{first: first, size: total, byIP: map[uint32]string{}, byName: map[string]uint32{}}
+	p := &Pool{first: first, size: total, byIP: map[uint32]string{}, byName: map[string]uint32{}}
+	if size == 0 {
+		// A random start, so after a restart an address a program still
+		// remembers from the last run is unknown (and refused) rather than
+		// handed to some other site.
+		var b [4]byte
+		rand.Read(b[:])
+		p.next = binary.BigEndian.Uint32(b[:]) % total
+	}
+	return p
 }
 
 func norm(name string) string { return strings.ToLower(strings.TrimSuffix(name, ".")) }

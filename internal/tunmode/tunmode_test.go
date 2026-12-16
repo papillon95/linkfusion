@@ -19,6 +19,7 @@ type fakeMac struct {
 	failOn  string
 	calls   []string
 	netstat string
+	svcs    string // -listallnetworkservices output, when set
 }
 
 func newFakeMac() *fakeMac {
@@ -49,6 +50,9 @@ func (f *fakeMac) run(name string, args ...string) (string, error) {
 	case networksetup:
 		switch args[0] {
 		case "-listallnetworkservices":
+			if f.svcs != "" {
+				return f.svcs, nil
+			}
 			return "An asterisk (*) denotes that a network service is disabled.\nUSB 10/100/1000 LAN\n*Thunderbolt Bridge\nWi-Fi\n", nil
 		case "-getdnsservers":
 			s := f.dns[args[1]]
@@ -317,5 +321,73 @@ Persistent Routes:
 	w.Up(nil, "LinkFusion", false)
 	if strings.Contains(strings.Join(calls, "\n"), "ipv6") {
 		t.Error("IPv6 set up without IPv6")
+	}
+}
+
+// The cable is unplugged and Wi-Fi becomes the primary interface, then an
+// iPhone is plugged in: LinkFusion's pinned sockets on Wi-Fi need a scoped
+// default route, the iPhone's service needs LinkFusion's DNS, and stopping
+// puts everything back exactly.
+func TestMaintainAfterNetworkChange(t *testing.T) {
+	f := newFakeMac()
+	before := f.snapshot()
+	m := mgr(t, f)
+	if err := m.Up("utun7"); err != nil {
+		t.Fatal(err)
+	}
+	if err := m.Maintain(); err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := f.routes["scoped:en0"]; ok {
+		t.Fatal("nothing changed, yet a route was added")
+	}
+	f.netstat = `Internet:
+Destination        Gateway            Flags               Netif Expire
+default            192.168.124.1      UGScg                 en0
+127                127.0.0.1          UCS                   lo0
+`
+	f.svcs = "An asterisk (*) denotes that a network service is disabled.\nUSB 10/100/1000 LAN\nWi-Fi\niPhone USB\n"
+	f.dns["iPhone USB"] = []string{"172.20.10.1"}
+	if err := m.Maintain(); err != nil {
+		t.Fatal(err)
+	}
+	if f.routes["scoped:en0"] != "192.168.124.1" {
+		t.Fatalf("Wi-Fi became primary but got no scoped default: %v", f.routes)
+	}
+	if got := f.dns["iPhone USB"]; len(got) != 1 || got[0] != DNSIP {
+		t.Fatalf("new service DNS %v, want %s", got, DNSIP)
+	}
+	f.svcs = ""
+	f.svcs = "An asterisk (*) denotes that a network service is disabled.\nUSB 10/100/1000 LAN\nWi-Fi\niPhone USB\n"
+	if err := m.Down(); err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := f.routes["scoped:en0"]; ok {
+		t.Fatal("the scoped route added later was not removed")
+	}
+	if got := f.dns["iPhone USB"]; len(got) != 1 || got[0] != "172.20.10.1" {
+		t.Fatalf("iPhone DNS not restored: %v", got)
+	}
+	delete(f.dns, "iPhone USB")
+	if after := f.snapshot(); after != before {
+		t.Fatalf("not restored exactly:\n before %s\n after  %s", before, after)
+	}
+}
+
+// A service deleted while LinkFusion was not running must not make the
+// restore fail forever (and with it every later start of TUN mode).
+func TestRestoreSkipsRemovedService(t *testing.T) {
+	f := newFakeMac()
+	m := mgr(t, f)
+	if err := m.Up("utun7"); err != nil {
+		t.Fatal(err)
+	}
+	f.svcs = "An asterisk (*) denotes that a network service is disabled.\nWi-Fi\n"
+	f.failOn = "-setdnsservers USB 10/100/1000 LAN"
+	if err := m.Down(); err != nil {
+		t.Fatalf("restore failed over a service that no longer exists: %v", err)
+	}
+	if m.Pending() {
+		t.Fatal("state file left behind")
 	}
 }

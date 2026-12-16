@@ -35,6 +35,7 @@ type tunRuntime struct {
 
 	mu         sync.Mutex
 	defIf      string
+	defKey     string // engine.KeyFor of the default interface
 	direct     *engine.NICOutbound
 	dnsServers []string
 }
@@ -111,8 +112,8 @@ func (c *Core) stopTUN() error {
 		return nil
 	}
 	err := rt.mode.Down()
+	rt.dev.Close() // first: it ends the stack's reading goroutine, so Close need not wait
 	rt.st.Close()
-	rt.dev.Close()
 	c.Router.SetDirect(nil)
 	if err != nil {
 		c.log.Error("could not restore routes and DNS; run `linkfusion restore`", "err", err)
@@ -130,16 +131,27 @@ func (rt *tunRuntime) refreshDirect() error {
 	if err != nil {
 		return err
 	}
-	rt.mu.Lock()
-	same := name == rt.defIf && rt.direct != nil
-	rt.mu.Unlock()
-	if same {
-		return nil
-	}
 	nics, _ := nic.Discover(nil)
 	for _, n := range nics {
 		if n.Name != name && (n.IPv4 == nil || n.IPv4.String() != name) {
 			continue
+		}
+		// The same interface with the same addresses: keep it, picking up
+		// new DNS servers. A new address (another Wi-Fi, sleep and wake,
+		// DHCP) needs a new outbound: the old one binds the old address.
+		key := engine.KeyFor(n)
+		rt.mu.Lock()
+		same := key == rt.defKey && rt.direct != nil
+		d := rt.direct
+		rt.mu.Unlock()
+		if same {
+			if d.RefreshDNS(15 * time.Second) {
+				servers := hostsOf(d.Servers())
+				rt.mu.Lock()
+				rt.dnsServers = servers
+				rt.mu.Unlock()
+			}
+			return nil
 		}
 		dnsOpts := rt.c.dns
 		if dnsOpts.Mode == "system" {
@@ -154,7 +166,7 @@ func (rt *tunRuntime) refreshDirect() error {
 		}
 		ob := engine.NewNICOutbound(n, dnsOpts)
 		rt.mu.Lock()
-		rt.defIf, rt.direct, rt.dnsServers = name, ob, servers
+		rt.defIf, rt.defKey, rt.direct, rt.dnsServers = name, key, ob, servers
 		rt.mu.Unlock()
 		if rt.c.Router != nil && rt.c.tun.Load() == rt {
 			rt.c.Router.SetDirect(ob)
@@ -163,6 +175,17 @@ func (rt *tunRuntime) refreshDirect() error {
 		return nil
 	}
 	return fmt.Errorf("default interface %s is not usable", name)
+}
+
+func hostsOf(servers []string) []string {
+	out := make([]string, 0, len(servers))
+	for _, s := range servers {
+		if h, _, err := net.SplitHostPort(s); err == nil {
+			s = h
+		}
+		out = append(out, s)
+	}
+	return out
 }
 
 func (rt *tunRuntime) directOut() *engine.NICOutbound {

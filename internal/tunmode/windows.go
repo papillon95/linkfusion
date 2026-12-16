@@ -95,6 +95,12 @@ func hasIPv6Default(out string) bool {
 // which disappears with it.
 func (w winNetsh) Snapshot() (json.RawMessage, error) { return json.RawMessage(`{}`), nil }
 
+// Maintain has nothing to do on Windows: routes use the TUN's own next hop
+// and LinkFusion's sockets choose their interface explicitly.
+func (w winNetsh) Maintain(snap json.RawMessage, _ bool) (json.RawMessage, bool, error) {
+	return snap, false, nil
+}
+
 func (w winNetsh) Up(_ json.RawMessage, ifname string, ipv6 bool) error {
 	q := `name="` + ifname + `"`
 	iface := `interface="` + ifname + `"`
@@ -120,6 +126,13 @@ func (w winNetsh) Up(_ json.RawMessage, ifname string, ipv6 bool) error {
 		if _, err := w.run(netsh, s...); err != nil {
 			return err
 		}
+	}
+	// Wintun accepts packets up to 64 KB, but LinkFusion reads 1500 at a
+	// time: say so, or larger packets would be cut off and lost. Not fatal:
+	// TCP stays within the MTU it negotiates anyway.
+	w.run(netsh, "interface", "ipv4", "set", "subinterface", `"`+ifname+`"`, "mtu=1500", "store=active")
+	if ipv6 {
+		w.run(netsh, "interface", "ipv6", "set", "subinterface", `"`+ifname+`"`, "mtu=1500", "store=active")
 	}
 	w.run("ipconfig", "/flushdns")
 	return nil

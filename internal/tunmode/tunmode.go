@@ -47,14 +47,18 @@ type platform interface {
 	// Up configures the interface, routes and DNS; snap is what Snapshot
 	// returned.
 	Up(snap json.RawMessage, ifname string, ipv6 bool) error
-	// Restore undoes Up.
+	// Restore undoes Up (and what Maintain added).
 	Restore(snap json.RawMessage, ifname string) error
+	// Maintain adapts to network changes while TUN mode is on, returning
+	// the snapshot with anything it changed recorded.
+	Maintain(snap json.RawMessage, ipv6 bool) (json.RawMessage, bool, error)
 }
 
 type state struct {
 	PID       int             `json:"pid"`
 	Started   time.Time       `json:"started"`
 	Interface string          `json:"interface"`
+	IPv6      bool            `json:"ipv6,omitempty"`
 	Snapshot  json.RawMessage `json:"snapshot"`
 }
 
@@ -118,15 +122,31 @@ func (m *Manager) Up(ifname string) error {
 	if err != nil {
 		return fmt.Errorf("read DNS settings: %w", err)
 	}
-	if err := m.write(state{PID: os.Getpid(), Started: time.Now(), Interface: ifname, Snapshot: snap}); err != nil {
+	ipv6 := m.p.HasIPv6()
+	if err := m.write(state{PID: os.Getpid(), Started: time.Now(), Interface: ifname, IPv6: ipv6, Snapshot: snap}); err != nil {
 		return fmt.Errorf("save state: %w", err)
 	}
-	if err := m.p.Up(snap, ifname, m.p.HasIPv6()); err != nil {
+	if err := m.p.Up(snap, ifname, ipv6); err != nil {
 		m.p.Restore(snap, ifname)
 		os.Remove(m.path)
 		return err
 	}
 	return nil
+}
+
+// Maintain keeps the system settings right for TUN mode after network
+// changes; call it every few seconds while TUN mode is on.
+func (m *Manager) Maintain() error {
+	st, err := m.read()
+	if err != nil {
+		return err
+	}
+	snap, changed, err := m.p.Maintain(st.Snapshot, st.IPv6)
+	if err != nil || !changed {
+		return err
+	}
+	st.Snapshot = snap
+	return m.write(st)
 }
 
 // Down restores the recorded settings.

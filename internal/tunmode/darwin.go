@@ -6,7 +6,9 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net"
 	"os/exec"
+	"slices"
 	"strings"
 	"time"
 )
@@ -125,6 +127,109 @@ type darwinSnap struct {
 	// own) find no route. Up adds a scoped copy; Restore removes it.
 	ScopedIf string `json:"scopedIf,omitempty"`
 	ScopedGW string `json:"scopedGw,omitempty"`
+	// Added are scoped default routes Maintain added later, after the
+	// primary interface or its gateway changed; Restore removes them.
+	Added []scopedRoute `json:"added,omitempty"`
+}
+
+type scopedRoute struct {
+	If string `json:"if"`
+	GW string `json:"gw"`
+	V6 bool   `json:"v6,omitempty"`
+}
+
+// primaryDefault finds the primary default route in `netstat -rn` output:
+// the default that is not scoped (no flag I) and not on a VPN interface.
+func primaryDefault(table string) (ifn, gw string) {
+	for _, l := range strings.Split(table, "\n") {
+		f := strings.Fields(l)
+		if len(f) < 4 || f[0] != "default" || strings.Contains(f[2], "I") || isVPN(f[3]) {
+			continue
+		}
+		host, _, _ := strings.Cut(f[1], "%")
+		if net.ParseIP(host) == nil {
+			continue // a link# gateway: point-to-point, nothing to copy
+		}
+		return f[3], f[1]
+	}
+	return "", ""
+}
+
+func parseSnap(raw json.RawMessage) (darwinSnap, error) {
+	var snap darwinSnap
+	if len(raw) > 0 && raw[0] == '[' { // written by 0.4.0 before the scoped route was added
+		return snap, json.Unmarshal(raw, &snap.DNS)
+	}
+	return snap, json.Unmarshal(raw, &snap)
+}
+
+// Maintain keeps TUN mode working as the network changes: a new primary
+// interface (cable unplugged, another Wi-Fi) gets the scoped default route
+// LinkFusion's pinned sockets need, and a network service that appeared
+// since Up (an iPhone over USB) gets LinkFusion's DNS. What it changes is
+// added to the snapshot so Restore undoes it.
+func (d darwin) Maintain(raw json.RawMessage, ipv6 bool) (json.RawMessage, bool, error) {
+	snap, err := parseSnap(raw)
+	if err != nil {
+		return nil, false, err
+	}
+	changed := false
+	fams := []bool{false}
+	if ipv6 {
+		fams = append(fams, true)
+	}
+	for _, v6 := range fams {
+		fam := "inet"
+		if v6 {
+			fam = "inet6"
+		}
+		table, err := d.run(netstat, "-rn", "-f", fam)
+		if err != nil {
+			continue
+		}
+		ifn, gw := primaryDefault(table)
+		if ifn == "" || hasScopedDefault(table, ifn) {
+			continue
+		}
+		args := []string{"-n", "add"}
+		if v6 {
+			args = append(args, "-inet6")
+		}
+		args = append(args, "-ifscope", ifn, "default", gw)
+		if _, err := d.run(routeCmd, args...); err != nil {
+			continue
+		}
+		r := scopedRoute{If: ifn, GW: gw, V6: v6}
+		if !slices.Contains(snap.Added, r) && !(r.If == snap.ScopedIf && r.GW == snap.ScopedGW && !v6) {
+			snap.Added = append(snap.Added, r)
+		}
+		changed = true
+	}
+	if svcs, err := d.services(); err == nil {
+		dnsChanged := false
+		for _, s := range svcs {
+			if slices.ContainsFunc(snap.DNS, func(x dnsSnap) bool { return x.Service == s }) {
+				continue
+			}
+			out, err := d.run(networksetup, "-getdnsservers", s)
+			if err != nil {
+				continue
+			}
+			snap.DNS = append(snap.DNS, dnsSnap{Service: s, Servers: parseDNSServers(out)})
+			if _, err := d.run(networksetup, "-setdnsservers", s, DNSIP); err == nil {
+				dnsChanged = true
+			}
+			changed = true
+		}
+		if dnsChanged {
+			d.flushDNS()
+		}
+	}
+	if !changed {
+		return raw, false, nil
+	}
+	out, err := json.Marshal(snap)
+	return out, true, err
 }
 
 type dnsSnap struct {
@@ -238,15 +343,17 @@ func (d darwin) flushDNS() {
 
 func (d darwin) Restore(raw json.RawMessage, ifname string) error {
 	var errs []error
-	var snap darwinSnap
-	if len(raw) > 0 && raw[0] == '[' { // written by 0.4.0 before the scoped route was added
-		if err := json.Unmarshal(raw, &snap.DNS); err != nil {
-			return err
-		}
-	} else if err := json.Unmarshal(raw, &snap); err != nil {
+	snap, err := parseSnap(raw)
+	if err != nil {
 		return err
 	}
+	// A service removed or renamed since cannot be restored and needs no
+	// restoring; it must not leave the state file stuck forever.
+	current, _ := d.services()
 	for _, s := range snap.DNS {
+		if current != nil && !slices.Contains(current, s.Service) {
+			continue
+		}
 		args := []string{"-setdnsservers", s.Service}
 		if len(s.Servers) == 0 {
 			args = append(args, "Empty")
@@ -270,6 +377,13 @@ func (d darwin) Restore(raw json.RawMessage, ifname string) error {
 	}
 	if snap.ScopedIf != "" {
 		d.run(routeCmd, "-n", "delete", "-ifscope", snap.ScopedIf, "default")
+	}
+	for _, r := range snap.Added {
+		args := []string{"-n", "delete"}
+		if r.V6 {
+			args = append(args, "-inet6")
+		}
+		d.run(routeCmd, append(args, "-ifscope", r.If, "default", r.GW)...)
 	}
 	d.flushDNS()
 	return errors.Join(errs...)
