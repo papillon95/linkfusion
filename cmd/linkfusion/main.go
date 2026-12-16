@@ -214,7 +214,9 @@ func cmdRun(args []string) error {
 	}
 	log := newLogger(cfg.LogLevel, *verbose)
 	if w := serviceLog(c.machine); w != nil {
-		log = newLoggerTo(io.MultiWriter(os.Stderr, w), cfg.LogLevel, *verbose)
+		// The file first: a service has no console, and MultiWriter stops at
+		// the first writer that fails.
+		log = newLoggerTo(io.MultiWriter(w, os.Stderr), cfg.LogLevel, *verbose)
 	}
 
 	run := func(ctx context.Context) error {

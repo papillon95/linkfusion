@@ -269,6 +269,9 @@ func TestWindowsCommands(t *testing.T) {
 		t.Fatal(err)
 	}
 	all := strings.Join(calls, "\n")
+	if d, a := strings.Index(all, "dadtransmits=0"), strings.Index(all, "address="+TunIP); d < 0 || d > a {
+		t.Errorf("duplicate address detection must be off before the address is set:\n%s", all)
+	}
 	for _, want := range []string{"prefix=0.0.0.0/1", "prefix=128.0.0.0/1", "address=" + DNSIP, "store=active", `name="LinkFusion"`} {
 		if !strings.Contains(all, want) {
 			t.Errorf("missing %q in\n%s", want, all)

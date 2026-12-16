@@ -78,8 +78,11 @@ func (w winNetsh) Snapshot() (json.RawMessage, error) { return json.RawMessage(`
 func (w winNetsh) Up(_ json.RawMessage, ifname string, ipv6 bool) error {
 	q := `name="` + ifname + `"`
 	steps := [][]string{
+		// Duplicate address detection off first: on a Wintun adapter it can
+		// leave the address "tentative" for good, and then nothing can use
+		// it ("host unreachable"). WireGuard for Windows does the same.
+		{"interface", "ipv4", "set", "interface", `interface="` + ifname + `"`, "metric=1", "dadtransmits=0", "routerdiscovery=disabled", "store=active"},
 		{"interface", "ipv4", "set", "address", q, "source=static", "address=" + TunIP, "mask=255.254.0.0", "store=active"},
-		{"interface", "ipv4", "set", "interface", `interface="` + ifname + `"`, "metric=1", "store=active"},
 		{"interface", "ipv4", "add", "route", "prefix=0.0.0.0/1", `interface="` + ifname + `"`, "nexthop=" + DNSIP, "metric=1", "store=active"},
 		{"interface", "ipv4", "add", "route", "prefix=128.0.0.0/1", `interface="` + ifname + `"`, "nexthop=" + DNSIP, "metric=1", "store=active"},
 		{"interface", "ipv4", "set", "dnsservers", q, "source=static", "address=" + DNSIP, "register=none", "validate=no"},
