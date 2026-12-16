@@ -36,4 +36,9 @@ for (const [k, f] of Object.entries(files)) {
   console.log('已上传', f);
 }
 fs.writeFileSync(path.join(ROOT, 'dist', `downloads-v${VERSION}.json`), JSON.stringify(out, null, 2));
+// 软件启动时读这个文件判断有没有新版本（见 cmd/linkfusion-app/update.go）。
+const latest = { version: VERSION, page: 'https://github.com/papillon95/linkfusion/releases/tag/v' + VERSION, downloads: out };
+await cos.putObject({ Bucket: BUCKET, Region: REGION, Key: 'linkfusion/latest.json', Body: JSON.stringify(latest, null, 2),
+  ContentType: 'application/json; charset=utf-8', CacheControl: 'no-cache' });
+console.log('已更新', BASE + 'linkfusion/latest.json');
 console.log(JSON.stringify(out, null, 2));
