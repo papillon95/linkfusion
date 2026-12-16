@@ -26,6 +26,39 @@ type Link struct {
 	probeFails     int
 	probationUntil time.Time
 	rtt            time.Duration
+	open           map[*countingConn]struct{} // TCP connections not yet closed
+}
+
+// track remembers c until it is closed, so that connections stuck on a
+// link that went down can be closed (see closeStalled).
+func (l *Link) track(c *countingConn) {
+	c.lastRead.Store(time.Now().UnixNano())
+	l.mu.Lock()
+	if l.open == nil {
+		l.open = map[*countingConn]struct{}{}
+	}
+	l.open[c] = struct{}{}
+	l.mu.Unlock()
+}
+
+// closeStalled closes the connections on l that have received nothing for
+// at least idle, and returns how many. On a link that is down they would
+// otherwise hang until the program using them gives up, often minutes;
+// closed, the program retries at once and gets a working link.
+func (l *Link) closeStalled(idle time.Duration, now time.Time) int {
+	cut := now.Add(-idle).UnixNano()
+	var stalled []*countingConn
+	l.mu.Lock()
+	for c := range l.open {
+		if c.lastRead.Load() < cut {
+			stalled = append(stalled, c)
+		}
+	}
+	l.mu.Unlock()
+	for _, c := range stalled {
+		c.Close()
+	}
+	return len(stalled)
 }
 
 // LinkStats is a snapshot of one link.
@@ -65,13 +98,17 @@ func (l *Link) release() { l.active.Add(-1) }
 // active count once on Close.
 type countingConn struct {
 	net.Conn
-	l    *Link
-	once sync.Once
+	l        *Link
+	once     sync.Once
+	lastRead atomic.Int64 // UnixNano of the last read that returned data
 }
 
 func (c *countingConn) Read(p []byte) (int, error) {
 	n, err := c.Conn.Read(p)
-	c.l.rx.Add(uint64(n))
+	if n > 0 {
+		c.l.rx.Add(uint64(n))
+		c.lastRead.Store(time.Now().UnixNano())
+	}
 	return n, err
 }
 
@@ -82,7 +119,12 @@ func (c *countingConn) Write(p []byte) (int, error) {
 }
 
 func (c *countingConn) Close() error {
-	c.once.Do(c.l.release)
+	c.once.Do(func() {
+		c.l.release()
+		c.l.mu.Lock()
+		delete(c.l.open, c)
+		c.l.mu.Unlock()
+	})
 	return c.Conn.Close()
 }
 

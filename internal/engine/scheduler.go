@@ -88,6 +88,14 @@ const (
 	// capacityDecay is applied every second while a link carries traffic,
 	// so the estimate follows a link that gets slower within ~30 s.
 	capacityDecay = 0.97
+	// stallDown closes a connection on a link that is down, or gone, once
+	// it has received nothing for this long, so the program using it
+	// reconnects over a working link instead of waiting minutes.
+	stallDown = 3 * time.Second
+	// busyRate: a link receiving at least this much (bytes/s) is clearly
+	// working, so a probe that times out on it (a saturated phone link can
+	// be slow to answer) does not count against it.
+	busyRate = 32 << 10
 	// minShare keeps every link at no less than this fraction of the best
 	// link's capacity, so a slow link still gets some connections and its
 	// estimate can recover.
@@ -103,6 +111,7 @@ type Scheduler struct {
 	rr     int
 	sticky map[string]stickyEntry
 	fails  map[failKey]*failEntry
+	gone   []*Link // removed by Sync, kept until their connections close
 }
 
 type stickyEntry struct {
@@ -174,6 +183,7 @@ func (s *Scheduler) Sync(ctx context.Context, outs []Outbound) (added, removed [
 		}
 		if l, ok := old[o.Name()]; ok {
 			l.removed.Store(true)
+			s.gone = append(s.gone, l)
 		}
 		l := s.newLink(o)
 		next = append(next, l)
@@ -183,6 +193,7 @@ func (s *Scheduler) Sync(ctx context.Context, outs []Outbound) (added, removed [
 	for name, l := range old {
 		if !seen[name] {
 			l.removed.Store(true)
+			s.gone = append(s.gone, l)
 			removed = append(removed, name)
 		}
 	}
@@ -221,7 +232,9 @@ func (s *Scheduler) DialContext(ctx context.Context, network, address string) (n
 		if err == nil {
 			l.conns.Add(1)
 			s.noteSuccess(host, l)
-			return &countingConn{Conn: c, l: l}, nil
+			cc := &countingConn{Conn: c, l: l}
+			l.track(cc)
+			return cc, nil
 		}
 		l.release()
 		tried[l] = true
@@ -254,7 +267,9 @@ func (s *Scheduler) DialOn(ctx context.Context, name, network, address string) (
 		return nil, fmt.Errorf("%s: %w", name, err)
 	}
 	l.conns.Add(1)
-	return &countingConn{Conn: c, l: l}, nil
+	cc := &countingConn{Conn: c, l: l}
+	l.track(cc)
+	return cc, nil
 }
 
 func (s *Scheduler) byName(name string) *Link {
@@ -501,6 +516,7 @@ func (s *Scheduler) loop(ctx context.Context) {
 			s.measure(t.Sub(last).Seconds())
 			last = t
 			s.gc()
+			s.unstick(t)
 		case <-probe.C:
 			s.probeAll(ctx)
 		}
@@ -530,6 +546,39 @@ func (s *Scheduler) measure(dt float64) {
 		}
 		l.mu.Unlock()
 	}
+}
+
+// unstick closes stalled connections on links that are down or gone.
+func (s *Scheduler) unstick(now time.Time) {
+	s.mu.Lock()
+	links := append([]*Link(nil), s.links...)
+	s.mu.Unlock()
+	for _, l := range append(links, s.dropped()...) {
+		if l.healthy.Load() && !l.removed.Load() {
+			continue
+		}
+		if n := l.closeStalled(stallDown, now); n > 0 {
+			s.opts.Log.Info("closed stalled connections so they reconnect over a working link", "link", l.Out.Name(), "conns", n)
+		}
+	}
+}
+
+// dropped returns links taken out by Sync that still have connections open.
+func (s *Scheduler) dropped() []*Link {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	var out, keep []*Link
+	for _, l := range s.gone {
+		l.mu.Lock()
+		n := len(l.open)
+		l.mu.Unlock()
+		if n > 0 {
+			out = append(out, l)
+			keep = append(keep, l)
+		}
+	}
+	s.gone = keep
+	return out
 }
 
 // gc drops expired sticky entries and stale failure counts.
@@ -593,6 +642,9 @@ func (s *Scheduler) applyProbe(l *Link, ok bool, rtt time.Duration) {
 			s.opts.Log.Info("link up", "link", name, "rtt", rtt.Round(time.Millisecond))
 		}
 		return
+	}
+	if l.rxRate >= busyRate {
+		return // data is flowing: the probe was only slow
 	}
 	l.probeFails++
 	if l.probeFails >= s.opts.ProbeFailures && l.healthy.Load() {

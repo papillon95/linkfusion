@@ -321,3 +321,28 @@ func TestDialOn(t *testing.T) {
 		t.Fatalf("err %v", err)
 	}
 }
+
+// A saturated phone link can be slow to answer a probe; while data is
+// flowing over it, that must not take it out of use.
+func TestBusyLinkNotMarkedDownBySlowProbes(t *testing.T) {
+	a := &fakeOut{name: "phone"}
+	s := newSched(Options{}, a)
+	l := s.all()[0]
+	l.mu.Lock()
+	l.rxRate = 2 << 20
+	l.mu.Unlock()
+	for i := 0; i < 5; i++ {
+		s.applyProbe(l, false, 0)
+	}
+	if !l.healthy.Load() {
+		t.Fatal("a link receiving 2 MB/s was marked down by slow probes")
+	}
+	l.mu.Lock()
+	l.rxRate = 0
+	l.mu.Unlock()
+	s.applyProbe(l, false, 0)
+	s.applyProbe(l, false, 0)
+	if l.healthy.Load() {
+		t.Fatal("an idle link that fails its probes should be marked down")
+	}
+}
