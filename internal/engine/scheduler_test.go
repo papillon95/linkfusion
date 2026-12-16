@@ -406,3 +406,120 @@ func TestStalledUDPClosedWhenLinkDown(t *testing.T) {
 		t.Fatal("read from a closed UDP socket succeeded")
 	}
 }
+
+// tcpOut connects every dial to a local listener over real TCP, so the
+// connections have real source addresses.
+type tcpOut struct {
+	name string
+	addr string
+}
+
+func (o *tcpOut) Name() string { return o.name }
+func (o *tcpOut) DialContext(ctx context.Context, network, address string) (net.Conn, error) {
+	var d net.Dialer
+	return d.DialContext(ctx, "tcp", o.addr)
+}
+
+func sink(t *testing.T) string {
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { ln.Close() })
+	go func() {
+		for {
+			c, err := ln.Accept()
+			if err != nil {
+				return
+			}
+			go func() { io.Copy(io.Discard, c); c.Close() }()
+		}
+	}()
+	return ln.Addr().String()
+}
+
+// A server that is down fails on every link; that says nothing about the
+// links and must not keep the host off them once it is back.
+func TestHostDownIsNotBlockedAfterwards(t *testing.T) {
+	a := &fakeOut{name: "a", failHost: "srv"}
+	b := &fakeOut{name: "b", failHost: "srv"}
+	s := newSched(Options{}, a, b)
+	for i := 0; i < 5; i++ {
+		if _, err := s.DialContext(context.Background(), "tcp", "srv:22"); err == nil {
+			t.Fatal("expected the dial to fail")
+		}
+	}
+	a.failHost, b.failHost = "", ""
+	if _, err := s.DialContext(context.Background(), "tcp", "srv:443"); err != nil {
+		t.Fatalf("server is back but still refused: %v", err)
+	}
+}
+
+// A link with its address still in place but taken out and put back (its
+// IPv6 or DNS changed) keeps its idle connections, e.g. SSH sessions.
+func TestIdleConnSurvivesLinkReplacement(t *testing.T) {
+	s := New([]Outbound{&tcpOut{name: "wifi", addr: sink(t)}}, Options{Log: quiet()})
+	c, err := s.DialContext(context.Background(), "tcp", "ssh:22")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer c.Close()
+	l := s.all()[0]
+	l.removed.Store(true)
+	s.mu.Lock()
+	s.gone = append(s.gone, l)
+	s.mu.Unlock()
+	s.unstick(time.Now().Add(stallDown + time.Second))
+	if _, err := c.Write([]byte("x")); err != nil {
+		t.Fatalf("idle connection with a valid address was closed: %v", err)
+	}
+	// On a link that is down, the same idle connection is closed.
+	l.healthy.Store(false)
+	s.unstick(time.Now().Add(stallDown + time.Second))
+	if _, err := c.Write([]byte("x")); err == nil {
+		t.Fatal("stalled connection on a dead link was kept")
+	}
+}
+
+// A link busy uploading answers probes slowly; it stays in use, and the
+// uploading connection is not closed.
+func TestUploadKeepsLinkAndConnection(t *testing.T) {
+	s := New([]Outbound{&tcpOut{name: "phone", addr: sink(t)}}, Options{Log: quiet()})
+	c, err := s.DialContext(context.Background(), "tcp", "upload:443")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer c.Close()
+	l := s.all()[0]
+	l.mu.Lock()
+	l.txRate = 5 << 20
+	l.mu.Unlock()
+	s.applyProbe(l, false, 0)
+	s.applyProbe(l, false, 0)
+	if !l.healthy.Load() {
+		t.Fatal("link uploading 5 MB/s was marked down")
+	}
+	time.Sleep(10 * time.Millisecond)
+	c.Write(make([]byte, 1024)) // the upload moves on
+	s.unstick(time.Now().Add(stallDown - time.Second))
+	if _, err := c.Write([]byte("x")); err != nil {
+		t.Fatalf("uploading connection was closed: %v", err)
+	}
+}
+
+// A newly found link gets no traffic until its first probe succeeds.
+func TestNewLinkWaitsForProbe(t *testing.T) {
+	a := &fakeOut{name: "a"}
+	s := newSched(Options{}, a)
+	portal := &fakeOut{name: "portal", down: true}
+	s.Sync(context.Background(), []Outbound{a, portal})
+	for i := 0; i < 6; i++ {
+		c, err := s.DialContext(context.Background(), "tcp", "x:443")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if LinkOf(c) != "a" {
+			t.Fatalf("connection went to %s before it was proven", LinkOf(c))
+		}
+	}
+}

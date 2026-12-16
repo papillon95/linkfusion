@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"net"
 	"strings"
+	"sync"
 	"time"
 
 	"linkfusion/internal/dns"
@@ -33,8 +34,8 @@ type DNSOptions struct {
 func DefaultDNS() DNSOptions {
 	return DNSOptions{
 		Mode:     "link",
-		DoH:      []string{"https://223.5.5.5/dns-query", "https://1.1.1.1/dns-query"},
-		Fallback: []string{"223.5.5.5", "1.1.1.1"},
+		DoH:      []string{"https://223.5.5.5/dns-query", "https://1.1.1.1/dns-query", "https://[2400:3200::1]/dns-query"},
+		Fallback: []string{"223.5.5.5", "1.1.1.1", "2400:3200::1", "2606:4700:4700::1111"},
 	}
 }
 
@@ -46,12 +47,15 @@ type NICOutbound struct {
 	u4, u6   *net.Dialer // UDP
 	resolver *dns.Resolver
 	dnsDesc  string
+	fallback []string
+	dnsMu    sync.Mutex
+	dnsCheck time.Time
 }
 
 // NewNICOutbound returns an Outbound whose sockets are pinned to i and bound
 // to its source address.
 func NewNICOutbound(i nic.Interface, opts DNSOptions) *NICOutbound {
-	o := &NICOutbound{nic: i}
+	o := &NICOutbound{nic: i, fallback: opts.Fallback}
 	tcp := func(ip net.IP) *net.Dialer {
 		// Up to three addresses are tried within the scheduler's attempt
 		// time, so one that does not answer must not use it all.
@@ -73,16 +77,8 @@ func NewNICOutbound(i nic.Interface, opts DNSOptions) *NICOutbound {
 	case "doh":
 		o.resolver = dns.New(dns.Config{DoH: opts.DoH, WantIPv6: o.d6 != nil}, o.rawDial)
 	default:
-		var servers []string
-		for _, ip := range i.DNSServers() {
-			if (ip.To4() != nil && o.u4 != nil) || (ip.To4() == nil && o.u6 != nil) {
-				servers = append(servers, ip.String())
-			}
-		}
-		if len(servers) == 0 {
-			servers = append(servers, opts.Fallback...)
-		}
-		o.resolver = dns.New(dns.Config{Servers: servers, WantIPv6: o.d6 != nil}, o.rawDial)
+		o.resolver = dns.New(dns.Config{Servers: o.linkServers(i.DNSServers()), WantIPv6: o.d6 != nil}, o.rawDial)
+		o.dnsCheck = time.Now()
 	}
 	if o.resolver != nil {
 		o.dnsDesc = o.resolver.Mode()
@@ -90,11 +86,78 @@ func NewNICOutbound(i nic.Interface, opts DNSOptions) *NICOutbound {
 	return o
 }
 
+// linkServers keeps the servers this link can reach (its address families),
+// or the reachable fallback servers when there are none.
+func (o *NICOutbound) linkServers(ips []net.IP) []string {
+	usable := func(ip net.IP) bool { return (ip.To4() != nil && o.u4 != nil) || (ip.To4() == nil && o.u6 != nil) }
+	var servers []string
+	for _, ip := range ips {
+		if usable(ip) {
+			servers = append(servers, ip.String())
+		}
+	}
+	if len(servers) == 0 {
+		for _, s := range o.fallback {
+			if ip := net.ParseIP(s); ip != nil && usable(ip) {
+				servers = append(servers, s)
+			}
+		}
+	}
+	return servers
+}
+
+// RefreshDNS re-reads the link's DNS servers at most every interval and
+// switches to them if the network changed them (DHCP often hands them out
+// after the address). It reports whether they changed.
+func (o *NICOutbound) RefreshDNS(interval time.Duration) bool {
+	if o.resolver == nil || o.resolver.Mode()[:3] == "DoH" {
+		return false
+	}
+	o.dnsMu.Lock()
+	if time.Since(o.dnsCheck) < interval {
+		o.dnsMu.Unlock()
+		return false
+	}
+	o.dnsCheck = time.Now()
+	o.dnsMu.Unlock()
+	found := o.nic.DNSServers()
+	if len(found) == 0 {
+		return false // none readable right now: keep the ones in use
+	}
+	next := o.linkServers(found)
+	cur := o.resolver.Servers()
+	same := len(next) == len(cur)
+	for i := 0; same && i < len(next); i++ {
+		h, _, _ := net.SplitHostPort(cur[i])
+		same = h == next[i]
+	}
+	if same || len(next) == 0 {
+		return false
+	}
+	o.resolver.SetServers(next)
+	o.dnsMu.Lock()
+	o.dnsDesc = o.resolver.Mode()
+	o.dnsMu.Unlock()
+	return true
+}
+
+// Servers returns the plain DNS servers this link uses (host:port).
+func (o *NICOutbound) Servers() []string {
+	if o.resolver == nil {
+		return nil
+	}
+	return o.resolver.Servers()
+}
+
 func (o *NICOutbound) Name() string             { return o.nic.Name }
 func (o *NICOutbound) Interface() nic.Interface { return o.nic }
 
 // DNS describes how this link resolves names, for logs.
-func (o *NICOutbound) DNS() string { return o.dnsDesc }
+func (o *NICOutbound) DNS() string {
+	o.dnsMu.Lock()
+	defer o.dnsMu.Unlock()
+	return o.dnsDesc
+}
 
 // Key changes when the interface's addresses change, which makes the
 // scheduler replace the link.

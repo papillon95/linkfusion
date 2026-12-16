@@ -45,7 +45,9 @@ func DefaultOptions() Options {
 		Adaptive:      true,
 		RestrictAfter: 3,
 		RestrictFor:   30 * time.Minute,
-		ProbeTargets:  []string{"1.1.1.1:443", "223.5.5.5:443"},
+		// IPv4 first; the IPv6 ones let an IPv6-only link prove itself
+		// (a link without that address family fails them at once).
+		ProbeTargets:  []string{"1.1.1.1:443", "223.5.5.5:443", "[2400:3200::1]:443", "[2606:4700:4700::1111]:443"},
 		ProbeInterval: 2 * time.Second,
 		ProbeTimeout:  1500 * time.Millisecond,
 		ProbeFailures: 2,
@@ -189,6 +191,7 @@ func (s *Scheduler) Sync(ctx context.Context, outs []Outbound) (added, removed [
 			s.gone = append(s.gone, l)
 		}
 		l := s.newLink(o)
+		l.healthy.Store(false) // no traffic until its first probe succeeds
 		next = append(next, l)
 		fresh = append(fresh, l)
 		added = append(added, o.Name())
@@ -205,9 +208,6 @@ func (s *Scheduler) Sync(ctx context.Context, outs []Outbound) (added, removed [
 	for _, l := range fresh {
 		rtt, ok := s.probe(ctx, l)
 		s.applyProbe(l, ok, rtt)
-		if !ok {
-			l.healthy.Store(false) // a new link must prove itself once
-		}
 	}
 	return added, removed
 }
@@ -225,6 +225,7 @@ func hostOf(address string) string {
 func (s *Scheduler) DialContext(ctx context.Context, network, address string) (net.Conn, error) {
 	host := hostOf(address)
 	tried := map[*Link]bool{}
+	var failed []*Link
 	var lastErr error
 	for attempt := 0; attempt < 3; attempt++ {
 		l := s.pick(host, tried)
@@ -240,6 +241,12 @@ func (s *Scheduler) DialContext(ctx context.Context, network, address string) (n
 		if err == nil {
 			l.conns.Add(1)
 			s.noteSuccess(host, l)
+			// Only now is it clear the host was reachable and the earlier
+			// links were the problem (a host that is down, or a name that
+			// does not exist, fails on every link and counts nowhere).
+			for _, f := range failed {
+				s.noteFailure(host, f)
+			}
 			cc := &countingConn{Conn: c, l: l}
 			l.track(cc, &cc.lastRead)
 			return cc, nil
@@ -250,7 +257,7 @@ func (s *Scheduler) DialContext(ctx context.Context, network, address string) (n
 		if ctx.Err() != nil {
 			break
 		}
-		s.noteFailure(host, l)
+		failed = append(failed, l)
 		s.opts.Log.Debug("dial failed, trying another link", "host", host, "link", l.Out.Name(), "err", err)
 	}
 	if lastErr == nil {
@@ -354,13 +361,18 @@ func (s *Scheduler) pick(host string, tried map[*Link]bool) *Link {
 	defer s.mu.Unlock()
 	now := s.opts.now()
 	var cands, healthy []*Link
-	for _, l := range s.links {
-		if tried[l] || l.removed.Load() || s.restrictedLocked(host, l, now) {
-			continue
+	for _, ignore := range []bool{false, true} {
+		for _, l := range s.links {
+			if tried[l] || l.removed.Load() || (!ignore && s.restrictedLocked(host, l, now)) {
+				continue
+			}
+			cands = append(cands, l)
+			if l.healthy.Load() {
+				healthy = append(healthy, l)
+			}
 		}
-		cands = append(cands, l)
-		if l.healthy.Load() {
-			healthy = append(healthy, l)
+		if len(cands) > 0 {
+			break // restrictions only steer; they never leave a host with no link
 		}
 	}
 	if len(healthy) > 0 {
@@ -563,11 +575,22 @@ func (s *Scheduler) unstick(now time.Time) {
 	s.mu.Lock()
 	links := append([]*Link(nil), s.links...)
 	s.mu.Unlock()
+	var addrs map[string]bool // addresses the machine still has, read once
 	for _, l := range append(links, s.dropped()...) {
 		if l.healthy.Load() && !l.removed.Load() {
 			continue
 		}
-		if n := l.closeStalled(stallDown, now); n > 0 {
+		keep := func(stallable) bool { return false }
+		if l.healthy.Load() {
+			// Removed (its addresses or DNS changed, or it vanished for a
+			// moment) but not known to be down: a socket whose source
+			// address still exists works, idle or not (SSH, long polls).
+			if addrs == nil {
+				addrs = localAddrs()
+			}
+			keep = func(c stallable) bool { return addrs[localIP(c)] }
+		}
+		if n := l.closeStalled(stallDown, now, keep); n > 0 {
 			s.opts.Log.Info("closed stalled connections so they reconnect over a working link", "link", l.Out.Name(), "conns", n)
 		}
 	}
@@ -621,19 +644,31 @@ func (s *Scheduler) probeAll(ctx context.Context) {
 	wg.Wait()
 }
 
-// probe reports whether a TCP handshake to any probe target succeeds over l.
+// probe reports whether a TCP handshake to any probe target succeeds over l,
+// trying them all at once so a dead link is known within one timeout.
 func (s *Scheduler) probe(ctx context.Context, l *Link) (time.Duration, bool) {
+	pctx, cancel := context.WithTimeout(ctx, s.opts.ProbeTimeout)
+	defer cancel()
+	type result struct {
+		rtt time.Duration
+		ok  bool
+	}
+	ch := make(chan result, len(s.opts.ProbeTargets))
+	t0 := time.Now()
 	for _, target := range s.opts.ProbeTargets {
-		pctx, cancel := context.WithTimeout(ctx, s.opts.ProbeTimeout)
-		t0 := time.Now()
-		c, err := l.Out.DialContext(pctx, "tcp", target)
-		cancel()
-		if err == nil {
+		go func(target string) {
+			c, err := l.Out.DialContext(pctx, "tcp", target)
+			if err != nil {
+				ch <- result{}
+				return
+			}
 			c.Close()
-			return time.Since(t0), true
-		}
-		if ctx.Err() != nil {
-			return 0, false
+			ch <- result{time.Since(t0), true}
+		}(target)
+	}
+	for range s.opts.ProbeTargets {
+		if r := <-ch; r.ok {
+			return r.rtt, true
 		}
 	}
 	return 0, false
@@ -653,7 +688,7 @@ func (s *Scheduler) applyProbe(l *Link, ok bool, rtt time.Duration) {
 		}
 		return
 	}
-	if l.rxRate >= busyRate {
+	if l.rxRate+l.txRate >= busyRate {
 		return // data is flowing: the probe was only slow
 	}
 	l.probeFails++

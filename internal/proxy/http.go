@@ -26,7 +26,7 @@ func (p *HTTP) Serve(ln net.Listener) error {
 		p.Log = slog.Default()
 	}
 	if p.DialTimeout == 0 {
-		p.DialTimeout = 15 * time.Second
+		p.DialTimeout = 20 * time.Second // three links × 6 s, see engine.attemptTimeout
 	}
 	p.transport = &http.Transport{
 		Proxy:                 nil,

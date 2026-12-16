@@ -52,12 +52,12 @@ func (l *Link) track(c stallable, last *atomic.Int64) {
 // at least idle, and returns how many. On a link that is down they would
 // otherwise hang until the program using them gives up, often minutes;
 // closed, the program retries at once and gets a working link.
-func (l *Link) closeStalled(idle time.Duration, now time.Time) int {
+func (l *Link) closeStalled(idle time.Duration, now time.Time, keep func(stallable) bool) int {
 	cut := now.Add(-idle).UnixNano()
 	var stalled []stallable
 	l.mu.Lock()
 	for c := range l.open {
-		if c.lastData() < cut {
+		if c.lastData() < cut && !keep(c) {
 			stalled = append(stalled, c)
 		}
 	}
@@ -121,7 +121,11 @@ func (c *countingConn) Read(p []byte) (int, error) {
 
 func (c *countingConn) Write(p []byte) (int, error) {
 	n, err := c.Conn.Write(p)
-	c.l.tx.Add(uint64(n))
+	if n > 0 {
+		c.l.tx.Add(uint64(n))
+		// An upload moving data is alive even if nothing comes back.
+		c.lastRead.Store(time.Now().UnixNano())
+	}
 	return n, err
 }
 
@@ -141,6 +145,36 @@ func (c *countingConn) CloseWrite() error {
 }
 
 func (c *countingConn) lastData() int64 { return c.lastRead.Load() }
+
+func (c *countingConn) localAddr() net.Addr       { return c.Conn.LocalAddr() }
+func (c *countingPacketConn) localAddr() net.Addr { return c.PacketConn.LocalAddr() }
+
+// localIP is the source address of a tracked socket, or "".
+func localIP(c stallable) string {
+	la, ok := c.(interface{ localAddr() net.Addr })
+	if !ok {
+		return ""
+	}
+	switch a := la.localAddr().(type) {
+	case *net.TCPAddr:
+		return a.IP.String()
+	case *net.UDPAddr:
+		return a.IP.String()
+	}
+	return ""
+}
+
+// localAddrs lists the addresses on the machine's interfaces now.
+func localAddrs() map[string]bool {
+	m := map[string]bool{}
+	as, _ := net.InterfaceAddrs()
+	for _, a := range as {
+		if n, ok := a.(*net.IPNet); ok {
+			m[n.IP.String()] = true
+		}
+	}
+	return m
+}
 
 func (l *Link) untrack(c stallable) {
 	l.mu.Lock()

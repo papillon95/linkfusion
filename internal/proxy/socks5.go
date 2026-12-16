@@ -10,6 +10,7 @@ import (
 	"net"
 	"net/netip"
 	"strconv"
+	"sync/atomic"
 	"time"
 )
 
@@ -48,7 +49,7 @@ func (s *SOCKS5) Serve(ln net.Listener) error {
 		s.Log = slog.Default()
 	}
 	if s.DialTimeout == 0 {
-		s.DialTimeout = 15 * time.Second
+		s.DialTimeout = 20 * time.Second // three links × 6 s, see engine.attemptTimeout
 	}
 	if s.UDPIdle == 0 {
 		s.UDPIdle = 2 * time.Minute
@@ -260,6 +261,12 @@ func (s *SOCKS5) associate(ctx context.Context, c net.Conn) {
 	}()
 
 	var session UDPSession
+	var sessionDead *atomic.Bool
+	defer func() {
+		if session != nil {
+			session.Close()
+		}
+	}()
 	var client *net.UDPAddr
 	buf := make([]byte, 65535)
 	for {
@@ -280,28 +287,39 @@ func (s *SOCKS5) associate(ctx context.Context, c net.Conn) {
 		if !ok {
 			continue // fragmented or malformed: dropped, as RFC 1928 allows
 		}
+		// A session whose link went away (its socket was closed) is
+		// replaced, so the next datagram goes out over a working link.
+		if session != nil && sessionDead.Load() {
+			session.Close()
+			session = nil
+		}
 		if session == nil {
 			session, err = s.UDP.OpenUDP(ctx, net.JoinHostPort(host, strconv.Itoa(port)))
 			if err != nil {
 				s.Log.Debug("socks5 udp open", "target", host, "err", err)
-				break
+				session = nil
+				continue
 			}
-			defer session.Close()
-			go s.udpReturn(session, relayConn, client)
+			sessionDead = &atomic.Bool{}
+			go s.udpReturn(session, relayConn, client, sessionDead)
 		}
 		if _, err := session.WriteTo(payload, host, port); err != nil {
 			s.Log.Debug("socks5 udp send", "target", host, "err", err)
+			if errors.Is(err, net.ErrClosed) {
+				sessionDead.Store(true)
+			}
 		}
 	}
 }
 
 // udpReturn copies replies from the session back to the client, each with a
 // SOCKS5 UDP header naming its sender.
-func (s *SOCKS5) udpReturn(session UDPSession, relayConn *net.UDPConn, client *net.UDPAddr) {
+func (s *SOCKS5) udpReturn(session UDPSession, relayConn *net.UDPConn, client *net.UDPAddr, dead *atomic.Bool) {
 	buf := make([]byte, 65535)
 	for {
 		n, from, err := session.ReadFrom(buf)
 		if err != nil {
+			dead.Store(true)
 			return
 		}
 		pkt := appendAddr([]byte{0, 0, 0}, from.Addr().Unmap().AsSlice(), int(from.Port()))
