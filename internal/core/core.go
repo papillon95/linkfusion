@@ -48,6 +48,19 @@ type Core struct {
 
 	mu   sync.Mutex
 	outs map[string]*engine.NICOutbound // by interface name
+
+	checks checker // public address and login checks per link
+}
+
+// LinkChecks reports what the per-link checks found, by link name.
+func (c *Core) LinkChecks() map[string]LinkCheck {
+	c.mu.Lock()
+	outs := make(map[string]*engine.NICOutbound, len(c.outs))
+	for n, o := range c.outs {
+		outs[n] = o
+	}
+	c.mu.Unlock()
+	return c.checks.snapshot(outs)
 }
 
 // Start brings LinkFusion up: it undoes system proxy changes a crashed run
@@ -170,6 +183,7 @@ func Start(ctx context.Context, o Options) (*Core, error) {
 			return nil, fmt.Errorf("virtual network interface mode: %w", err)
 		}
 	}
+	c.checkLinks(ctx)
 	go c.watch(ctx)
 	return c, nil
 }
@@ -224,14 +238,28 @@ func (c *Core) SetSystemProxy(on bool) error {
 func (c *Core) watch(ctx context.Context) {
 	t := time.NewTicker(c.o.WatchEvery)
 	defer t.Stop()
+	changes := nic.Changes()
 	warnedProxy := false
 	for i := 0; ; i++ {
 		select {
 		case <-ctx.Done():
 			return
 		case <-t.C:
+		case <-changes:
+			// A burst of changes (address, then DNS, then routes) settles
+			// quickly; scan once after it, then again on the next tick.
+			select {
+			case <-ctx.Done():
+				return
+			case <-time.After(500 * time.Millisecond):
+			}
+			select {
+			case <-changes:
+			default:
+			}
 		}
 		c.rescan(ctx)
+		c.checkLinks(ctx)
 		if rt := c.tun.Load(); rt != nil {
 			if err := rt.mode.Maintain(); err != nil && i%20 == 0 {
 				c.log.Warn("virtual network interface: adapting to the network change failed", "err", err)

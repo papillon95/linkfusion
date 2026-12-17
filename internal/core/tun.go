@@ -6,8 +6,10 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"net"
 	"net/netip"
+	"path/filepath"
 	"runtime"
 	"strconv"
 	"sync"
@@ -34,6 +36,10 @@ type tunRuntime struct {
 	dns   *fakeip.Server
 	name  string
 	guard dnsguard.Guard
+
+	poolPath string        // where the fake address mapping is kept; "" = nowhere
+	saveStop chan struct{} // ends saveLoop
+	saveDone chan struct{}
 
 	mu         sync.Mutex
 	defIf      string
@@ -67,7 +73,8 @@ func (c *Core) startTUN(ctx context.Context, mode *tunmode.Manager) error {
 	if err := mode.Check(); err != nil {
 		return err
 	}
-	rt := &tunRuntime{c: c, mode: mode, pool: fakeip.NewPool(0)}
+	rt := &tunRuntime{c: c, mode: mode}
+	rt.poolPath, rt.pool = c.loadFakeIPs()
 	if err := rt.refreshDirect(); err != nil {
 		return err
 	}
@@ -98,10 +105,78 @@ func (c *Core) startTUN(ctx context.Context, mode *tunmode.Manager) error {
 	} else {
 		rt.guard = g
 	}
+	rt.startSaving()
 	c.tun.Store(rt)
 	c.log.Info("virtual network interface mode on: all programs now go through LinkFusion",
 		"interface", rt.name, "direct via", rt.defIf, "dns", fakeip.DNSAddr)
 	return nil
+}
+
+// fakeIPFile keeps the fake address mapping across restarts, next to
+// tunmode's tun-state.json.
+const fakeIPFile = "tun-fakeip.json"
+
+// fakeIPSaveEvery is how often a changed mapping is written.
+var fakeIPSaveEvery = 30 * time.Second
+
+// loadFakeIPs returns the fake address pool, restored from the last run
+// when possible: programs keep the fake addresses they were given (DNS
+// caches, open sockets), and after a restart those must still lead to the
+// same names, not fail until the caches expire.
+func (c *Core) loadFakeIPs() (string, *fakeip.Pool) {
+	if c.o.StateDir == "" {
+		return "", fakeip.NewPool(0)
+	}
+	path := filepath.Join(c.o.StateDir, fakeIPFile)
+	pool, err := fakeip.LoadPool(path, 0)
+	switch {
+	case err == nil:
+		c.log.Debug("restored the fake address mapping of the last run", "file", path)
+	case !errors.Is(err, fs.ErrNotExist):
+		c.log.Debug("starting with fresh fake addresses", "reason", err)
+	}
+	return path, pool
+}
+
+// startSaving writes the pool every fakeIPSaveEvery while it changes,
+// until stopSaving.
+func (rt *tunRuntime) startSaving() {
+	if rt.poolPath == "" {
+		return
+	}
+	rt.saveStop, rt.saveDone = make(chan struct{}), make(chan struct{})
+	go func() {
+		defer close(rt.saveDone)
+		tk := time.NewTicker(fakeIPSaveEvery)
+		defer tk.Stop()
+		for {
+			select {
+			case <-rt.saveStop:
+				return
+			case <-tk.C:
+				rt.saveFakeIPs()
+			}
+		}
+	}()
+}
+
+// stopSaving ends the saving loop and saves a last time.
+func (rt *tunRuntime) stopSaving() {
+	if rt.saveStop != nil {
+		close(rt.saveStop)
+		<-rt.saveDone
+		rt.saveStop = nil
+	}
+	rt.saveFakeIPs()
+}
+
+func (rt *tunRuntime) saveFakeIPs() {
+	if rt.poolPath == "" || !rt.pool.Dirty() {
+		return
+	}
+	if err := rt.pool.Save(rt.poolPath); err != nil {
+		rt.c.log.Warn("could not save the fake address mapping", "file", rt.poolPath, "err", err)
+	}
 }
 
 func tunHint() string {
@@ -123,6 +198,7 @@ func (c *Core) stopTUN() error {
 	if rt.guard != nil {
 		rt.guard.Close()
 	}
+	rt.stopSaving()
 	err := rt.mode.Down()
 	rt.dev.Close() // first: it ends the stack's reading goroutine, so Close need not wait
 	rt.st.Close()
@@ -256,7 +332,9 @@ func (rt *tunRuntime) target(dst netip.AddrPort) (string, bool) {
 	if fakeip.Network.Contains(dst.Addr()) {
 		name, ok := rt.pool.Name(dst.Addr())
 		if !ok {
-			return "", false // stale: the program cached an address from before a restart
+			// Unknown: handed out by a run whose mapping was not saved
+			// (or long ago), or reused since.
+			return "", false
 		}
 		return net.JoinHostPort(name, port), true
 	}
@@ -289,19 +367,51 @@ func (rt *tunRuntime) HandleTCP(conn net.Conn, src, dst netip.AddrPort) {
 	proxy.Relay(conn, up)
 }
 
+// Idle timeouts of UDP flows; variables so tests can shorten them. Flows
+// from the virtual interface are also closed by the stack itself after
+// tunstack.UDPIdleTimeout (tunstack.DNSIdleTimeout for DNS), and the
+// stack caps how many there are (tunstack.MaxUDPFlows).
+var (
+	udpIdle = 2 * time.Minute
+	dnsIdle = 10 * time.Second
+)
+
+// readWaiter is implemented by the virtual interface's UDP flows: it waits
+// for a datagram without holding a buffer.
+type readWaiter interface{ WaitRead() error }
+
+// readDatagram reads one datagram into a pooled buffer, taken only once
+// there is something to read when conn can wait without one. Give the
+// buffer back with proxy.PutUDPBuf.
+func readDatagram(conn net.Conn) (*[]byte, int, error) {
+	if w, ok := conn.(readWaiter); ok {
+		if err := w.WaitRead(); err != nil {
+			return nil, 0, err
+		}
+	}
+	bp := proxy.GetUDPBuf()
+	n, err := conn.Read(*bp)
+	if err != nil {
+		proxy.PutUDPBuf(bp)
+		return nil, 0, err
+	}
+	return bp, n, nil
+}
+
 // HandleUDP answers DNS (on any server address, so nothing leaks past the
 // fake DNS) and relays other UDP flows.
 func (rt *tunRuntime) HandleUDP(conn net.Conn, src, dst netip.AddrPort) {
 	defer conn.Close()
-	buf := make([]byte, 65535)
 	if isDNS(dst) {
 		for {
-			conn.SetReadDeadline(time.Now().Add(10 * time.Second))
-			n, err := conn.Read(buf)
+			conn.SetReadDeadline(time.Now().Add(dnsIdle))
+			bp, n, err := readDatagram(conn)
 			if err != nil {
 				return
 			}
-			if r, err := rt.dns.Handle(buf[:n]); err == nil {
+			r, err := rt.dns.Handle((*bp)[:n])
+			proxy.PutUDPBuf(bp)
+			if err == nil {
 				conn.Write(r)
 			}
 		}
@@ -319,30 +429,34 @@ func (rt *tunRuntime) HandleUDP(conn net.Conn, src, dst netip.AddrPort) {
 		return
 	}
 	defer s.Close()
-	const idle = 2 * time.Minute
 	go func() {
-		b := make([]byte, 65535)
+		// The upstream socket cannot be waited on without a buffer, so
+		// this direction keeps one (from the shared pool) while it lives.
+		bp := proxy.GetUDPBuf()
+		defer proxy.PutUDPBuf(bp)
+		b := *bp
 		for {
 			n, _, err := s.ReadFrom(b)
 			if err != nil {
 				conn.Close()
 				return
 			}
-			conn.SetReadDeadline(time.Now().Add(idle))
+			conn.SetReadDeadline(time.Now().Add(udpIdle))
 			if _, err := conn.Write(b[:n]); err != nil {
 				return
 			}
 		}
 	}()
 	for {
-		conn.SetReadDeadline(time.Now().Add(idle))
-		n, err := conn.Read(buf)
+		conn.SetReadDeadline(time.Now().Add(udpIdle))
+		bp, n, err := readDatagram(conn)
 		if err != nil {
 			return
 		}
-		if _, err := s.WriteTo(buf[:n], host, port); err != nil {
+		if _, err := s.WriteTo((*bp)[:n], host, port); err != nil {
 			rt.c.log.Debug("tun udp send", "target", address, "err", err)
 		}
+		proxy.PutUDPBuf(bp)
 	}
 }
 

@@ -1,7 +1,10 @@
 package engine
 
 import (
+	"errors"
+	"io"
 	"net"
+	"os"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -17,7 +20,14 @@ type Link struct {
 	rx, tx  atomic.Uint64
 	healthy atomic.Bool
 	removed atomic.Bool
+	blocked atomic.Bool // the network needs a web login first; carries nothing
 	conns   atomic.Uint64
+	errs    atomic.Uint64 // connections that ended with a network error
+
+	errMu       sync.Mutex
+	lastErr     string // the most recent such error
+	loggedErrs  uint64 // errs when last logged
+	loggedErrAt time.Time
 
 	mu             sync.Mutex // guards the fields below
 	lastRx, lastTx uint64
@@ -80,23 +90,60 @@ type LinkStats struct {
 	Capacity       float64 // estimated bytes per second the link can carry
 	Weight         float64 // manual weight
 	RTT            time.Duration
+	Errors         uint64 // connections that ended with a network error
+	LastError      string `json:",omitempty"`
 }
 
 func (l *Link) stats() LinkStats {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	return LinkStats{
-		Name:     l.Out.Name(),
-		Healthy:  l.healthy.Load(),
-		Active:   l.active.Load(),
-		Conns:    l.conns.Load(),
-		RxBytes:  l.rx.Load(),
-		TxBytes:  l.tx.Load(),
-		RxRate:   l.rxRate,
-		TxRate:   l.txRate,
-		Capacity: l.capacity,
-		RTT:      l.rtt,
+		Name:      l.Out.Name(),
+		Healthy:   l.healthy.Load(),
+		Active:    l.active.Load(),
+		Conns:     l.conns.Load(),
+		RxBytes:   l.rx.Load(),
+		TxBytes:   l.tx.Load(),
+		RxRate:    l.rxRate,
+		TxRate:    l.txRate,
+		Capacity:  l.capacity,
+		RTT:       l.rtt,
+		Errors:    l.errs.Load(),
+		LastError: l.lastError(),
 	}
+}
+
+// noteErr records a connection on l that ended with a network error (not
+// EOF, and not a close by this side), so the log can say why downloads
+// over a link broke.
+func (l *Link) noteErr(err error) {
+	if err == nil || errors.Is(err, io.EOF) || errors.Is(err, net.ErrClosed) || errors.Is(err, os.ErrDeadlineExceeded) {
+		return
+	}
+	l.errs.Add(1)
+	l.errMu.Lock()
+	l.lastErr = err.Error()
+	l.errMu.Unlock()
+}
+
+func (l *Link) lastError() string {
+	l.errMu.Lock()
+	defer l.errMu.Unlock()
+	return l.lastErr
+}
+
+// errsToLog returns how many connections broke since the last report and
+// the latest error, at most once every 10 s.
+func (l *Link) errsToLog(now time.Time) (uint64, string) {
+	n := l.errs.Load()
+	l.errMu.Lock()
+	defer l.errMu.Unlock()
+	if n == l.loggedErrs || now.Sub(l.loggedErrAt) < 10*time.Second {
+		return 0, ""
+	}
+	d := n - l.loggedErrs
+	l.loggedErrs, l.loggedErrAt = n, now
+	return d, l.lastErr
 }
 
 func (l *Link) release() { l.active.Add(-1) }
@@ -116,6 +163,9 @@ func (c *countingConn) Read(p []byte) (int, error) {
 		c.l.rx.Add(uint64(n))
 		c.lastRead.Store(time.Now().UnixNano())
 	}
+	if err != nil {
+		c.l.noteErr(err)
+	}
 	return n, err
 }
 
@@ -125,6 +175,9 @@ func (c *countingConn) Write(p []byte) (int, error) {
 		c.l.tx.Add(uint64(n))
 		// An upload moving data is alive even if nothing comes back.
 		c.lastRead.Store(time.Now().UnixNano())
+	}
+	if err != nil {
+		c.l.noteErr(err)
 	}
 	return n, err
 }

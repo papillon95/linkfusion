@@ -121,6 +121,10 @@ func (u *updater) Check(ctx context.Context) (UpdateInfo, error) {
 // safeLink reports whether the window may open u: only our own download
 // host and GitHub.
 func safeLink(u string) bool {
+	// Pages that make a network's login page appear (hotel/airport Wi-Fi).
+	if u == "http://captive.apple.com/" || u == "http://www.msftconnecttest.com/redirect" {
+		return true
+	}
 	return strings.HasPrefix(u, "https://mamahug-1256157831.cos.ap-guangzhou.myqcloud.com/linkfusion/") ||
 		strings.HasPrefix(u, "https://github.com/papillon95/linkfusion/")
 }

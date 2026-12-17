@@ -13,6 +13,7 @@ import (
 
 	"linkfusion/internal/sysproxy"
 	"linkfusion/internal/tunmode"
+	"linkfusion/internal/wcm"
 )
 
 // Options controls an uninstall.
@@ -55,6 +56,11 @@ func restoreState(l Layout, o Options) error {
 			errs = append(errs, fmt.Errorf("restore routes and DNS (%s): %w", d, err))
 		} else if ok {
 			o.log("restored the routes and DNS settings saved in %s", d)
+		}
+		if ok, err := wcm.Restore(d); err != nil {
+			errs = append(errs, fmt.Errorf("restore the Windows network connection setting (%s): %w", d, err))
+		} else if ok {
+			o.log("put back the Windows setting for keeping several networks connected")
 		}
 	}
 	return errors.Join(errs...)

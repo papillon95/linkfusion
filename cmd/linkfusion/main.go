@@ -38,7 +38,7 @@ import (
 	"linkfusion/internal/tunmode"
 )
 
-var version = "0.7.3"
+var version = "0.8.0"
 
 func main() {
 	args := os.Args[1:]
@@ -62,6 +62,8 @@ func main() {
 		err = cmdReport(args)
 	case "clash":
 		err = cmdClash(args)
+	case "get":
+		err = cmdGet(args)
 	case "uninstall":
 		err = cmdUninstall(args)
 	case "ctl":
@@ -92,6 +94,7 @@ Commands:
   check      show each interface's public exit IP and latency
   doctor     network health check: latency, loss, jitter, DNS, gateway, binding
   report     write a diagnostic report (zip) to send when something is wrong
+  get        download one file in pieces over all networks at once: get URL [-o file]
   clash      print the Clash / Mihomo lines that route its nodes through LinkFusion
   ctl        control the running LinkFusion: status | start | stop | tun on|off | proxy on|off
   restore    restore system proxy, routes and DNS a crashed run left behind

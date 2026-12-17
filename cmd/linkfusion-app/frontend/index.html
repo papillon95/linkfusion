@@ -82,6 +82,13 @@
           <span class="grow"><b data-i18n="home.quick.speed">测一下合并速度</b><small id="speed-result" data-i18n="home.quick.speedSub">先单独测每条网络，再一起测，看看到底快了多少</small></span>
           <button id="speed-btn" class="btn" data-i18n="speed.btn">测一下</button>
         </div>
+        <div class="quick-card dl-card">
+          <span class="quick-ic"><svg><use href="#i-gauge"/></svg></span>
+          <span class="grow"><b data-i18n="dl.title">加速下载</b><small data-i18n="dl.sub">浏览器下载大文件只用一条网络。把下载链接粘贴到这里，会拆成几段同时从所有网络下载，存到“下载”文件夹。</small>
+            <span class="dl-row"><input id="dl-url" class="input" placeholder="https://…" data-i18n-placeholder="dl.ph"><button id="dl-btn" class="btn primary" data-i18n="dl.btn">下载</button></span>
+            <span id="dl-list" class="dl-list"></span>
+          </span>
+        </div>
       </div>
     </section>
 
@@ -338,6 +345,10 @@
           </select></div>
         <div class="row"><label data-i18n="set.doh">DoH 地址</label><textarea id="s-doh" class="input" rows="2"></textarea></div>
         <div class="row"><label data-i18n="set.fallback">备用 DNS</label><input id="s-fallback" class="input" placeholder="网卡没有 DNS 时使用，逗号分隔" data-i18n-placeholder="set.fallbackPh"></div>
+      </div>
+      <div class="card form" id="s-wcm-card" hidden>
+        <h2 data-i18n="wcm.setTitle">Windows 网络</h2>
+        <div class="row"><label data-i18n="wcm.setLabel">网线和 Wi-Fi 同时连接</label><input type="checkbox" id="s-wcm" class="switch"><span class="hint" data-i18n="wcm.setHint">Windows 默认插着网线时会断开 Wi-Fi。打开后两条都保持连接；关闭则恢复 Windows 原来的设置。立即生效，不用点保存。</span></div>
       </div>
       <div class="card form">
         <h2 data-i18n="set.other">其他</h2>

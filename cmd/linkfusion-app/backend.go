@@ -29,6 +29,9 @@ type backend struct {
 	ln   net.Listener
 	api  http.Handler
 
+	log *slog.Logger
+	dl  downloads // accelerated downloads
+
 	mu         sync.Mutex
 	lastReport string // the only path /app/reveal will show
 }
@@ -45,7 +48,7 @@ func newBackend(log *slog.Logger, dir string) *backend {
 			mode = "cli" // a `linkfusion run` in a terminal
 		}
 		log.Info("controlling a running LinkFusion", "socket", cl.Path)
-		return &backend{Mode: mode, cl: cl, api: cl.Proxy()}
+		return &backend{Mode: mode, cl: cl, api: cl.Proxy(), log: log}
 	}
 	return builtin(log, config.Dir(false), control.SocketPath(false))
 }
@@ -58,7 +61,7 @@ func builtin(log *slog.Logger, dir, sock string) *backend {
 		log.Error("config", "err", err)
 		m = core.NewManagerWith(config.Default(), path, dir, false, version, log)
 	}
-	b := &backend{Mode: "builtin", m: m, api: control.Handler(m)}
+	b := &backend{Mode: "builtin", m: m, api: control.Handler(m), log: log}
 	if ln, err := control.Listen(sock, false); err == nil {
 		b.ln = ln // lets `linkfusion` commands and other tools reach this core
 		go control.Serve(ln, m)
@@ -120,6 +123,7 @@ func (b *backend) SetTUN(on bool) error {
 // Close stops a built-in core, which restores the system proxy. A
 // service keeps running.
 func (b *backend) Close() {
+	b.dl.cancelAll()
 	if b.m != nil {
 		b.m.Stop()
 	}
@@ -198,6 +202,7 @@ func (b *backend) handler(assets http.Handler) http.Handler {
 		}
 		w.WriteHeader(http.StatusNoContent)
 	})
+	b.downloadRoutes(mux)
 	mux.Handle("/", assets)
 	return mux
 }

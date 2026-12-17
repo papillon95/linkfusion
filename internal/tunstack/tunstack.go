@@ -46,6 +46,7 @@ type Stack struct {
 	mtu    int
 	cancel context.CancelFunc
 	wg     sync.WaitGroup
+	udp    flowTable
 }
 
 const nicID = 1
@@ -96,9 +97,11 @@ func New(dev tun.Device, h Handler, log *slog.Logger) (*Stack, error) {
 
 	ctx, cancel := context.WithCancel(context.Background())
 	st.cancel = cancel
-	st.wg.Add(2)
+	st.udp.max = MaxUDPFlows
+	st.wg.Add(3)
 	go st.fromDevice()
 	go st.toDevice(ctx)
+	go st.reapUDP(ctx)
 	return st, nil
 }
 
@@ -130,10 +133,11 @@ func (st *Stack) onUDP(r *udp.ForwarderRequest) {
 	if e != nil {
 		return
 	}
-	conn := gonet.NewUDPConn(&wq, ep)
 	src := addrPort(id.RemoteAddress, id.RemotePort)
 	dst := addrPort(id.LocalAddress, id.LocalPort)
-	go st.h.HandleUDP(conn, src, dst)
+	f := newUDPFlow(&st.udp, gonet.NewUDPConn(&wq, ep), &wq, ep, dst.Port())
+	st.udp.add(f)
+	go st.h.HandleUDP(f, src, dst)
 }
 
 // fromDevice moves packets from the TUN device into the stack.
@@ -194,6 +198,7 @@ func (st *Stack) toDevice(ctx context.Context) {
 // goroutine, which Close waits for (at most 3 seconds).
 func (st *Stack) Close() {
 	st.cancel()
+	st.udp.closeAll()
 	st.ep.Close()
 	st.s.Close()
 	done := make(chan struct{})

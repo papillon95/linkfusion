@@ -16,7 +16,7 @@ import (
 	"linkfusion/internal/install"
 )
 
-var version = "0.7.3"
+var version = "0.8.0"
 
 //go:embed payload
 var payload embed.FS

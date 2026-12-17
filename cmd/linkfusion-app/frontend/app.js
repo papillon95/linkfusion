@@ -101,6 +101,7 @@ async function loadConfig() {
   S.cfg.interfaces = S.cfg.interfaces || [];
   S.cfg.weights = S.cfg.weights || {};
   $("#s-path").textContent = (S.status && S.status.configPath) || "";
+  fillWcm();
 }
 async function loadIfaces() {
   try { S.ifaces = await api("GET", "/v1/interfaces"); } catch { /* keep the last list */ }
@@ -174,13 +175,45 @@ function netList() {
   return names.map((name) => {
     const i = S.ifaces.find((x) => x.name === name) || {};
     const l = byName[name];
+    const ck = (st.checks || {})[name] || {};
     return { name, label: i.label || name, kind: i.kind || "other", ip: i.ipv4 || i.ipv6 || "",
-      used: !chosen || chosen.has(name), healthy: !!(l && l.Healthy), rx: l ? l.RxRate : 0,
+      exitIp: ck.exitIp || "", captive: !!ck.captive,
+      used: !chosen || chosen.has(name), healthy: !!(l && l.Healthy) && !ck.captive, rx: l ? l.RxRate : 0,
       bytes: l ? l.RxBytes + l.TxBytes : 0, active: l ? l.Active : 0,
       weight: (S.cfg && S.cfg.weights && S.cfg.weights[name]) || 1 };
   });
 }
 const goodNets = () => netList().filter((n) => n.used && n.healthy);
+
+// Groups of working networks that leave through the same public address:
+// one broadband line behind them, so they do not add up.
+function sameLines(nets) {
+  const by = {};
+  for (const n of nets) if (n.exitIp) (by[n.exitIp] = by[n.exitIp] || []).push(n);
+  return Object.values(by).filter((g) => g.length > 1);
+}
+const loginURL = () => (S.info.os === "windows" ? "http://www.msftconnecttest.com/redirect" : "http://captive.apple.com/");
+const openLogin = () => fetch("/app/open?url=" + encodeURIComponent(loginURL()), { method: "POST" });
+
+async function keepNetworks(on) {
+  try {
+    S.status = await api("POST", "/v1/keep-networks", { enabled: on });
+    toast(t(on ? "wcm.done" : "wcm.undone"));
+  } catch (e) {
+    toast(t("wcm.failed", { msg: e.message }), true);
+  }
+  renderAccel();
+  fillWcm();
+}
+
+// Windows only: the switch in Settings.
+function fillWcm() {
+  const st = S.status;
+  const row = $("#s-wcm-card");
+  if (!row) return;
+  row.hidden = !(st && st.wcm);
+  if (st && st.wcm) $("#s-wcm").checked = !st.wcm.minimize;
+}
 
 // What a second network could be, given the one there is.
 function addNetIdeas(kind) {
@@ -252,10 +285,17 @@ function renderNets(state) {
   const all = netList();
   const good = all.filter((n) => n.used && n.healthy).length;
   $("#nets-sum").textContent = all.length ? t("nets.good", { n: good }) : "";
+  const same = {};
+  for (const g of sameLines(all.filter((n) => n.used && n.healthy))) {
+    for (const n of g) same[n.name] = g.filter((x) => x !== n).map((x) => x.label).join("、");
+  }
   const cards = all.map((n) => {
     const cls = !n.used ? "off" : n.healthy ? "" : "bad";
     const status = !n.used ? el("span", {}, t("net.unused"))
-      : n.healthy ? el("span", { class: "ok-text" }, t("net.ok")) : el("span", { class: "bad-text" }, t("net.bad"));
+      : n.captive ? el("span", { class: "bad-text" }, t("net.captive"), " ",
+        el("a", { href: "#", onclick: (e) => { e.preventDefault(); openLogin(); } }, t("net.captiveOpen")))
+      : n.healthy ? el("span", { class: "ok-text" }, same[n.name] ? t("net.same", { other: same[n.name] }) : t("net.ok"))
+      : el("span", { class: "bad-text" }, t("net.bad"));
     return el("div", { class: "net " + cls },
       el("span", { class: "net-ic" }, el("svg", {}, svgUse(KIND_ICON[n.kind] || "i-net"))),
       el("div", { class: "net-body" },
@@ -264,6 +304,15 @@ function renderNets(state) {
         n.kind === "phone" && n.used ? phoneUsage(n) : null),
       n.used && n.healthy && state === "on" ? el("span", { class: "net-speed" }, rate(n.rx)) : null);
   });
+  for (const a of (S.status && S.status.inactive) || []) {
+    if (all.some((n) => n.name === a.name)) continue;
+    cards.push(el("div", { class: "net off" },
+      el("span", { class: "net-ic" }, el("svg", {}, svgUse(KIND_ICON[a.kind] || "i-net"))),
+      el("div", { class: "net-body" },
+        el("div", { class: "net-name", title: a.name }, a.label),
+        el("div", { class: "net-meta" }, el("span", { class: "bad-text" }, t("inactive." + a.reason)),
+          " · ", t("inactive." + a.reason + "Fix." + (S.info.os === "windows" ? "win" : "mac"))))));
+  }
   if (good < 2) {
     cards.push(el("div", { class: "net net-add" },
       el("span", { class: "net-ic" }, "+"),
@@ -302,6 +351,35 @@ function renderTip(nets) {
   const over = phoneOver(nets);
   const single = accelState() === "on" && nets.length >= 2 &&
     nets.reduce((a, n) => a + n.active, 0) === 1 && nets.reduce((a, n) => a + n.rx, 0) > 200 * 1024;
+  const st = S.status;
+  if (st.wcm && st.wcm.minimize && st.wcm.relevant) {
+    tip.className = "tip";
+    tip.replaceChildren(el("div", {},
+      el("h4", {}, t("wcm.title")),
+      el("p", {}, t("wcm.text")),
+      el("div", { class: "actions left" },
+        el("button", { class: "btn primary", onclick: () => keepNetworks(true) }, t("wcm.allow")))));
+    return;
+  }
+  const captive = netList().find((n) => n.used && n.captive);
+  if (captive) {
+    tip.className = "tip";
+    tip.replaceChildren(el("div", {},
+      el("h4", {}, t("tip.captive", { name: captive.label })),
+      el("p", {}, t("tip.captiveText")),
+      el("div", { class: "actions left" },
+        el("button", { class: "btn primary", onclick: openLogin }, t("net.captiveOpen")))));
+    return;
+  }
+  const sameG = sameLines(nets)[0];
+  if (sameG && sameG.length === nets.length) {
+    tip.className = "tip";
+    tip.replaceChildren(el("div", {},
+      el("h4", {}, t("tip.same", { names: sameG.map((n) => n.label).join("、") })),
+      el("p", {}, t("tip.sameText")),
+      el("ul", {}, ...addNetIdeas(nets[0].kind).map((idea) => el("li", {}, idea)))));
+    return;
+  }
   if (over) {
     tip.className = "tip";
     tip.replaceChildren(el("div", {},
@@ -335,6 +413,53 @@ function renderTip(nets) {
       el("p", {}, t("tip.tipText"))));
   }
 }
+
+// ---------- 加速下载 / Accelerated download ----------
+let dlPoll = null;
+async function loadDownloads() {
+  let list = [];
+  try { list = await (await fetch("/app/downloads")).json(); } catch { return; }
+  renderDownloads(list);
+  const running = list.some((j) => j.state === "running");
+  if (running && !dlPoll) dlPoll = setInterval(loadDownloads, 1000);
+  if (!running && dlPoll) { clearInterval(dlPoll); dlPoll = null; }
+}
+function renderDownloads(list) {
+  const fileOf = (p) => p.split(/[\\/]/).pop();
+  $("#dl-list").replaceChildren(...list.slice(0, 5).map((j) => {
+    const g = j.progress || {};
+    const p = { total: g.Total, done: g.Done, rate: g.Rate, split: g.Split };
+    const pct = p.total > 0 ? Math.floor((p.done / p.total) * 100) : null;
+    const per = (g.Paths || []).filter((x) => x.Bytes > 0).map((x) => labelOf(x.Name) + " " + rate(x.Rate)).join(" + ");
+    let line;
+    if (j.state === "running") {
+      line = [t("dl.running", { pct: pct == null ? "…" : pct + "%", rate: rate(p.rate || 0) }), per ? " · " + per : "",
+        p.total > 0 && p.split === false ? " · " + t("dl.noSplit") : ""];
+    } else if (j.state === "done") {
+      const secs = (new Date(j.ended) - new Date(j.started)) / 1000;
+      line = [el("span", { class: "ok-text" }, t("dl.done", { size: bytes(p.done || 0), rate: rate(secs > 0 ? (p.done || 0) / secs : 0) })), " ",
+        el("a", { href: "#", onclick: (e) => { e.preventDefault(); fetch("/app/download/reveal?id=" + j.id, { method: "POST" }); } }, t("dl.reveal"))];
+    } else {
+      line = [el("span", { class: "bad-text" }, j.state === "cancelled" ? t("dl.cancelled") : t("dl.failed", { msg: j.error || "" }))];
+    }
+    return el("span", { class: "dl-item" },
+      el("b", { title: j.url }, fileOf(j.file)), " ", ...line,
+      j.state === "running" ? el("a", { href: "#", class: "dl-cancel", onclick: (e) => {
+        e.preventDefault(); fetch("/app/download/cancel?id=" + j.id, { method: "POST" }).then(loadDownloads);
+      } }, t("dl.cancel")) : null);
+  }));
+}
+$("#dl-btn").addEventListener("click", async () => {
+  const u = $("#dl-url").value.trim();
+  if (!u) { toast(t("dl.empty"), true); return; }
+  const r = await fetch("/app/download", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ url: u }) });
+  const d = await r.json().catch(() => ({}));
+  if (!r.ok) { toast(t("dl.startFailed", { msg: d.error || r.statusText }), true); return; }
+  $("#dl-url").value = "";
+  toast(t("dl.started"));
+  loadDownloads();
+});
+$("#dl-url").addEventListener("keydown", (e) => { if (e.key === "Enter") $("#dl-btn").click(); });
 
 async function runSpeed(btn, out) {
   const old = btn.textContent;
@@ -855,6 +980,7 @@ for (const id of ["s-socks", "s-http", "s-bypass", "s-adaptive", "s-sticky", "s-
     $("#settings-save").disabled = false;
   });
 }
+$("#s-wcm").addEventListener("change", (e) => keepNetworks(e.target.checked));
 // Language: "" follows the system; the choice is kept on this computer.
 const langSel = $("#s-lang");
 langSel.value = localStorage.getItem("lf-lang") || "";
@@ -1020,6 +1146,7 @@ async function init() {
     toast(t("config.loadFailed", { msg: e.message }), true);
   }
   await tick();
+  loadDownloads();
   show(currentPage());
   setInterval(tick, 1000);
   setInterval(loadIfaces, 5000);

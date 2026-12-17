@@ -212,6 +212,18 @@ func (s *Scheduler) Sync(ctx context.Context, outs []Outbound) (added, removed [
 	return added, removed
 }
 
+// SetBlocked keeps the named link out of use (true) or lets it carry
+// traffic again (false): for a network that answers but needs a login in
+// the browser first (hotel or airport Wi-Fi), where every connection would
+// fail after it opens.
+func (s *Scheduler) SetBlocked(name string, on bool) {
+	for _, l := range s.all() {
+		if l.Out.Name() == name {
+			l.blocked.Store(on)
+		}
+	}
+}
+
 func hostOf(address string) string {
 	host := address
 	if h, _, err := net.SplitHostPort(address); err == nil {
@@ -367,7 +379,7 @@ func (s *Scheduler) pick(host string, tried map[*Link]bool) *Link {
 				continue
 			}
 			cands = append(cands, l)
-			if l.healthy.Load() {
+			if l.healthy.Load() && !l.blocked.Load() {
 				healthy = append(healthy, l)
 			}
 		}
@@ -575,6 +587,11 @@ func (s *Scheduler) unstick(now time.Time) {
 	s.mu.Lock()
 	links := append([]*Link(nil), s.links...)
 	s.mu.Unlock()
+	for _, l := range links {
+		if n, last := l.errsToLog(now); n > 0 {
+			s.opts.Log.Info("connections over this link broke", "link", l.Out.Name(), "conns", n, "last error", last)
+		}
+	}
 	var addrs map[string]bool // addresses the machine still has, read once
 	for _, l := range append(links, s.dropped()...) {
 		if l.healthy.Load() && !l.removed.Load() {

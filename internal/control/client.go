@@ -125,6 +125,12 @@ func (c *Client) SetTUN(ctx context.Context, on bool) error {
 	return c.long().do(ctx, "POST", "/v1/tun", map[string]bool{"enabled": on}, nil)
 }
 
+// SetKeepNetworks lets Windows keep a cable and Wi-Fi connected together,
+// or puts its own setting back.
+func (c *Client) SetKeepNetworks(ctx context.Context, on bool) error {
+	return c.do(ctx, "POST", "/v1/keep-networks", map[string]bool{"enabled": on}, nil)
+}
+
 // Diagnose runs the network health check in the running LinkFusion.
 func (c *Client) Diagnose(ctx context.Context, bind bool) (diag.Report, error) {
 	var r diag.Report

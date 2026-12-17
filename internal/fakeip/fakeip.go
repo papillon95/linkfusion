@@ -33,6 +33,7 @@ type Pool struct {
 	next   uint32
 	byIP   map[uint32]string
 	byName map[string]uint32
+	dirty  bool // changed since the last Save
 }
 
 // NewPool returns a pool over Network, minus the fixed addresses. size
@@ -73,6 +74,7 @@ func (p *Pool) IPFor(name string) netip.Addr {
 	}
 	p.byIP[ip] = name
 	p.byName[name] = ip
+	p.dirty = true
 	return u32(ip)
 }
 

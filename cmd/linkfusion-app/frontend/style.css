@@ -367,6 +367,13 @@ a.quick-card:hover { border-color: color-mix(in srgb, var(--accent) 45%, var(--l
 .quick-card small { display: block; color: var(--muted); font-size: 12px; }
 .quick-ic { width: 36px; height: 36px; border-radius: 9px; display: grid; place-items: center; flex: none; background: var(--accent-soft); color: var(--accent); }
 .grow { flex: 1; min-width: 0; }
+.dl-card { grid-column: 1 / -1; align-items: flex-start; }
+.dl-row { display: flex; gap: 8px; margin-top: 8px; }
+.dl-row .input { flex: 1; min-width: 0; }
+.dl-list { display: block; }
+.dl-item { display: block; font-size: 12px; color: var(--muted); margin-top: 6px; overflow-wrap: anywhere; }
+.dl-item b { display: inline; color: var(--text); }
+.dl-cancel { margin-left: 8px; }
 
 /* ---------- Steam 示例 ---------- */
 .example { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.1fr); gap: 22px; align-items: center; padding: 18px 20px; margin-bottom: 18px;

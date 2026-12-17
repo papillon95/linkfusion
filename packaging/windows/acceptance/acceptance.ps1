@@ -345,6 +345,19 @@ if ($on) {
 }
 
 # =====================================================================
+Step '5b. 允许网线和 Wi-Fi 同时连接（Windows 网络设置）'
+$wcmKey = 'HKLM:\SOFTWARE\Policies\Microsoft\Windows\WcmSvc\GroupPolicy'
+$wcmBefore = (Get-ItemProperty $wcmKey -Name fMinimizeConnections -ErrorAction SilentlyContinue).fMinimizeConnections
+$st = Get-LFStatus
+Check '5b.1' '状态里能看到这项 Windows 设置' ([bool]($st -and $st.wcm -and $st.wcm.applies)) "minimize=$($st.wcm.minimize) relevant=$($st.wcm.relevant)"
+& $cli ctl keep-networks on 2>&1 | Out-Host
+$v = (Get-ItemProperty $wcmKey -Name fMinimizeConnections -ErrorAction SilentlyContinue).fMinimizeConnections
+Check '5b.2' '打开后系统设置为 0（允许同时连接）' ($v -eq 0) "fMinimizeConnections=$v"
+& $cli ctl keep-networks off 2>&1 | Out-Host
+$v = (Get-ItemProperty $wcmKey -Name fMinimizeConnections -ErrorAction SilentlyContinue).fMinimizeConnections
+Check '5b.3' '关闭后恢复原来的值' ("$v" -eq "$wcmBefore") "原来=$wcmBefore 现在=$v"
+& $cli ctl keep-networks on 2>&1 | Out-Host   # 留着，下面卸载时应自动恢复
+
 if (Test-Path $svcLog) { Copy-Item $svcLog (Join-Path $out 'service.log') -Force }
 
 Step '6. 界面（需要你看一眼）'
@@ -383,6 +396,8 @@ Step '7. 卸载'
 $un = Join-Path $dir 'LinkFusion-Setup.exe'
 & $un /uninstall /quiet 2>&1 | Tee-Object -FilePath (Join-Path $out 'uninstall.txt') | Out-Host
 Check '7.1' '卸载程序退出码为 0' ($LASTEXITCODE -eq 0) "退出码 $LASTEXITCODE"
+$v = (Get-ItemProperty $wcmKey -Name fMinimizeConnections -ErrorAction SilentlyContinue).fMinimizeConnections
+Check '7.1b' '卸载后“网线和 Wi-Fi 同时连接”恢复原样' ("$v" -eq "$wcmBefore") "原来=$wcmBefore 现在=$v"
 $gone = Wait-Until { -not (Test-Path $dir) } 90
 Check '7.2' '安装目录已删除' $gone $dir
 if (-not $gone) {

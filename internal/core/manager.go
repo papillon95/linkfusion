@@ -12,6 +12,7 @@ import (
 	"linkfusion/internal/config"
 	"linkfusion/internal/engine"
 	"linkfusion/internal/nic"
+	"linkfusion/internal/wcm"
 )
 
 // Manager owns the running Core: it starts and stops it, applies new
@@ -41,6 +42,9 @@ type Manager struct {
 	txRate   float64
 	totalRx  uint64 // bytes moved by cores that have since stopped
 	totalTx  uint64
+
+	wcm   wcm.State // Windows network policy, cached
+	wcmAt time.Time
 }
 
 // NewManager loads the configuration but starts nothing.
@@ -206,22 +210,25 @@ func (m *Manager) SetTUN(on bool) error {
 
 // Status is a snapshot for the UI.
 type Status struct {
-	Version     string             `json:"version"`
-	Running     bool               `json:"running"`
-	Service     bool               `json:"service"`
-	Started     time.Time          `json:"started,omitzero"`
-	Error       string             `json:"error,omitempty"`
-	ConfigPath  string             `json:"configPath"`
-	Socks       string             `json:"socks"`
-	HTTP        string             `json:"http"`
-	SystemProxy bool               `json:"systemProxy"`   // actually applied
-	TUN         string             `json:"tun,omitempty"` // virtual interface name while TUN mode is on
-	Links       []engine.LinkStats `json:"links"`
-	Conns       int                `json:"conns"`
-	RxRate      float64            `json:"rxRate"`
-	TxRate      float64            `json:"txRate"`
-	RxBytes     uint64             `json:"rxBytes"`
-	TxBytes     uint64             `json:"txBytes"`
+	Version     string               `json:"version"`
+	Running     bool                 `json:"running"`
+	Service     bool                 `json:"service"`
+	Started     time.Time            `json:"started,omitzero"`
+	Error       string               `json:"error,omitempty"`
+	ConfigPath  string               `json:"configPath"`
+	Socks       string               `json:"socks"`
+	HTTP        string               `json:"http"`
+	SystemProxy bool                 `json:"systemProxy"`   // actually applied
+	TUN         string               `json:"tun,omitempty"` // virtual interface name while TUN mode is on
+	Links       []engine.LinkStats   `json:"links"`
+	Checks      map[string]LinkCheck `json:"checks,omitempty"` // by link name
+	Inactive    []nic.Inactive       `json:"inactive"`         // adapters present but not usable
+	WCM         *wcm.State           `json:"wcm,omitempty"`    // Windows: does it drop a second network?
+	Conns       int                  `json:"conns"`
+	RxRate      float64              `json:"rxRate"`
+	TxRate      float64              `json:"txRate"`
+	RxBytes     uint64               `json:"rxBytes"`
+	TxBytes     uint64               `json:"txBytes"`
 }
 
 // Status reports the current state. Calling it about once a second keeps
@@ -231,6 +238,10 @@ func (m *Manager) Status() Status {
 	defer m.mu.Unlock()
 	s := Status{Version: m.Version, Service: m.Service, Error: m.lastErr, ConfigPath: m.ConfigPath,
 		RxBytes: m.totalRx, TxBytes: m.totalTx, Links: []engine.LinkStats{}}
+	s.Inactive = nic.InactiveAdapters()
+	if w := m.wcmState(); w.Applies {
+		s.WCM = &w
+	}
 	if m.core == nil {
 		return s
 	}
@@ -239,6 +250,7 @@ func (m *Manager) Status() Status {
 	s.Socks, s.HTTP, s.SystemProxy = c.SocksAddr, c.HTTPAddr, c.SystemProxyOn()
 	s.TUN = c.TUNInterface()
 	s.Links = c.Sched.Stats()
+	s.Checks = c.LinkChecks()
 	s.Conns = m.conns.Len()
 	var rx, tx uint64
 	for _, l := range s.Links {
@@ -255,6 +267,36 @@ func (m *Manager) Status() Status {
 	s.RxBytes += rx
 	s.TxBytes += tx
 	return s
+}
+
+// wcmState is wcm.Get, kept for a few seconds (Status runs every second).
+// Called with m.mu held.
+func (m *Manager) wcmState() wcm.State {
+	if time.Since(m.wcmAt) > 5*time.Second {
+		m.wcm, m.wcmAt = wcm.Get(m.StateDir), time.Now()
+	}
+	return m.wcm
+}
+
+// SetKeepNetworks lets Windows keep a cable and Wi-Fi connected together
+// (true), or puts its own setting back (false).
+func (m *Manager) SetKeepNetworks(on bool) error {
+	var err error
+	if on {
+		err = wcm.Allow(m.StateDir)
+		if err == nil {
+			m.Log.Info("Windows may now keep several networks connected at once")
+		}
+	} else {
+		_, err = wcm.Restore(m.StateDir)
+		if err == nil {
+			m.Log.Info("Windows network connection setting put back")
+		}
+	}
+	m.mu.Lock()
+	m.wcmAt = time.Time{}
+	m.mu.Unlock()
+	return err
 }
 
 // Connections lists the open connections; empty when stopped.

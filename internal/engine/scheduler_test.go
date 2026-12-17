@@ -523,3 +523,27 @@ func TestNewLinkWaitsForProbe(t *testing.T) {
 		}
 	}
 }
+
+func TestBlockedLinkGetsNothing(t *testing.T) {
+	a, b := &fakeOut{name: "home"}, &fakeOut{name: "hotel"}
+	s := newSched(DefaultOptions(), a, b)
+	s.SetBlocked("hotel", true) // needs a web login first
+	for i := 0; i < 20; i++ {
+		c, err := s.DialContext(context.Background(), "tcp", "x.example:443")
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer c.Close()
+	}
+	if b.dials.Load() != 0 {
+		t.Fatalf("a link waiting for its login got %d connections", b.dials.Load())
+	}
+	s.SetBlocked("hotel", false)
+	for i := 0; i < 4; i++ {
+		c, _ := s.DialContext(context.Background(), "tcp", "x.example:443")
+		defer c.Close()
+	}
+	if b.dials.Load() == 0 {
+		t.Fatal("after the login the link is still unused")
+	}
+}

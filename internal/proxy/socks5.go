@@ -10,6 +10,7 @@ import (
 	"net"
 	"net/netip"
 	"strconv"
+	"sync"
 	"sync/atomic"
 	"time"
 )
@@ -23,6 +24,32 @@ type SOCKS5 struct {
 	DialTimeout time.Duration
 	// UDPIdle closes a UDP association that moved no datagram for this long.
 	UDPIdle time.Duration
+	// MaxUDPAssociations caps concurrent UDP associations (default 512).
+	// A new one beyond it ends the least recently active one.
+	MaxUDPAssociations int
+
+	assocMu sync.Mutex
+	assocs  map[*association]struct{}
+}
+
+// DefaultMaxUDPAssociations is the cap when MaxUDPAssociations is 0.
+const DefaultMaxUDPAssociations = 512
+
+// UDPBufSize holds any UDP datagram.
+const UDPBufSize = 65535
+
+var udpBufs = sync.Pool{New: func() any { b := make([]byte, UDPBufSize); return &b }}
+
+// GetUDPBuf takes a UDPBufSize buffer from a shared pool; give it back with
+// PutUDPBuf. Taking one per datagram, rather than keeping one per flow,
+// lets thousands of idle UDP flows share a few buffers.
+func GetUDPBuf() *[]byte { return udpBufs.Get().(*[]byte) }
+
+// PutUDPBuf returns a buffer from GetUDPBuf.
+func PutUDPBuf(b *[]byte) {
+	if b != nil && len(*b) == UDPBufSize {
+		udpBufs.Put(b)
+	}
 }
 
 const (
@@ -236,9 +263,68 @@ func isAny(err error, targets []error) bool {
 	return false
 }
 
+// association is one running UDP ASSOCIATE.
+type association struct {
+	c, relay net.Conn
+	last     atomic.Int64 // UnixNano of the last datagram either way
+}
+
+func (a *association) touch() { a.last.Store(time.Now().UnixNano()) }
+
+func (a *association) close() {
+	a.c.Close()
+	a.relay.Close()
+}
+
+// addAssoc registers a, ending the least recently active associations
+// while there are too many.
+func (s *SOCKS5) addAssoc(a *association) {
+	limit := s.MaxUDPAssociations
+	if limit <= 0 {
+		limit = DefaultMaxUDPAssociations
+	}
+	var evict []*association
+	s.assocMu.Lock()
+	if s.assocs == nil {
+		s.assocs = map[*association]struct{}{}
+	}
+	for len(s.assocs) >= limit {
+		var oldest *association
+		var at int64
+		for b := range s.assocs {
+			if l := b.last.Load(); oldest == nil || l < at {
+				oldest, at = b, l
+			}
+		}
+		delete(s.assocs, oldest)
+		evict = append(evict, oldest)
+	}
+	s.assocs[a] = struct{}{}
+	s.assocMu.Unlock()
+	for _, b := range evict {
+		s.Log.Debug("socks5 udp: too many associations, closing the least recently used")
+		b.close()
+	}
+}
+
+func (s *SOCKS5) removeAssoc(a *association) {
+	s.assocMu.Lock()
+	delete(s.assocs, a)
+	s.assocMu.Unlock()
+}
+
+// udpAssociations reports how many UDP associations are open.
+func (s *SOCKS5) udpAssociations() int {
+	s.assocMu.Lock()
+	defer s.assocMu.Unlock()
+	return len(s.assocs)
+}
+
 // associate runs a UDP ASSOCIATE: a local UDP relay socket that lives as
 // long as the control connection c. Only datagrams from the client's IP are
-// accepted; the first one fixes the client's UDP port.
+// accepted; the first one fixes the client's UDP port. An association has
+// at most one upstream session at a time (it sends to any target), so the
+// number of associations bounds UDP memory; see MaxUDPAssociations.
 func (s *SOCKS5) associate(ctx context.Context, c net.Conn) {
 	local := c.LocalAddr().(*net.TCPAddr)
 	clientIP := c.RemoteAddr().(*net.TCPAddr).IP
@@ -251,6 +337,10 @@ func (s *SOCKS5) associate(ctx context.Context, c net.Conn) {
 	if err := writeReply(c, repOK, relayConn.LocalAddr()); err != nil {
 		return
 	}
+	a := &association{c: c, relay: relayConn}
+	a.touch()
+	s.addAssoc(a)
+	defer s.removeAssoc(a)
 
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
@@ -268,7 +358,11 @@ func (s *SOCKS5) associate(ctx context.Context, c net.Conn) {
 		}
 	}()
 	var client *net.UDPAddr
-	buf := make([]byte, 65535)
+	// The buffer comes from a pool shared by all UDP relays (an OS socket
+	// cannot portably be waited on without one).
+	bp := GetUDPBuf()
+	defer PutUDPBuf(bp)
+	buf := *bp
 	for {
 		relayConn.SetReadDeadline(time.Now().Add(s.UDPIdle))
 		n, from, err := relayConn.ReadFromUDP(buf)
@@ -283,6 +377,7 @@ func (s *SOCKS5) associate(ctx context.Context, c net.Conn) {
 		} else if from.Port != client.Port {
 			continue
 		}
+		a.touch()
 		host, port, payload, ok := parseUDPHeader(buf[:n])
 		if !ok {
 			continue // fragmented or malformed: dropped, as RFC 1928 allows
@@ -301,7 +396,7 @@ func (s *SOCKS5) associate(ctx context.Context, c net.Conn) {
 				continue
 			}
 			sessionDead = &atomic.Bool{}
-			go s.udpReturn(session, relayConn, client, sessionDead)
+			go s.udpReturn(session, relayConn, client, sessionDead, a)
 		}
 		if _, err := session.WriteTo(payload, host, port); err != nil {
 			s.Log.Debug("socks5 udp send", "target", host, "err", err)
@@ -312,18 +407,29 @@ func (s *SOCKS5) associate(ctx context.Context, c net.Conn) {
 	}
 }
 
+// udpHeaderRoom fits the largest SOCKS5 UDP header (IPv6 sender).
+const udpHeaderRoom = 3 + 1 + 16 + 2
+
 // udpReturn copies replies from the session back to the client, each with a
 // SOCKS5 UDP header naming its sender.
-func (s *SOCKS5) udpReturn(session UDPSession, relayConn *net.UDPConn, client *net.UDPAddr, dead *atomic.Bool) {
-	buf := make([]byte, 65535)
+func (s *SOCKS5) udpReturn(session UDPSession, relayConn *net.UDPConn, client *net.UDPAddr, dead *atomic.Bool, a *association) {
+	bp := GetUDPBuf()
+	defer PutUDPBuf(bp)
+	buf := *bp
 	for {
-		n, from, err := session.ReadFrom(buf)
+		// Read past room for the header, then write the header just in
+		// front of the payload: no copy and no allocation per datagram.
+		n, from, err := session.ReadFrom(buf[udpHeaderRoom:])
 		if err != nil {
 			dead.Store(true)
 			return
 		}
-		pkt := appendAddr([]byte{0, 0, 0}, from.Addr().Unmap().AsSlice(), int(from.Port()))
-		pkt = append(pkt, buf[:n]...)
+		a.touch()
+		var hdr [udpHeaderRoom]byte
+		h := appendAddr(append(hdr[:0], 0, 0, 0), from.Addr().Unmap().AsSlice(), int(from.Port()))
+		start := udpHeaderRoom - len(h)
+		copy(buf[start:], h)
+		pkt := buf[start : udpHeaderRoom+n]
 		if _, err := relayConn.WriteToUDP(pkt, client); err != nil {
 			return
 		}

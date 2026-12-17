@@ -244,7 +244,7 @@ func cmdUninstall(args []string) error {
 // cmdCtl controls the LinkFusion that is already running (the service,
 // the desktop app or a `linkfusion run`), for scripts.
 func cmdCtl(args []string) error {
-	const use = "usage: linkfusion ctl [-user] status [-json] | start | stop | tun on|off | proxy on|off\n" +
+	const use = "usage: linkfusion ctl [-user] status [-json] | start | stop | tun on|off | proxy on|off | keep-networks on|off\n" +
 		"  -user  control the LinkFusion of this user (desktop app or `linkfusion run`) even when the service is running"
 	user := len(args) > 0 && args[0] == "-user"
 	if user {
@@ -296,6 +296,12 @@ func cmdCtl(args []string) error {
 		return cl.Start(ctx)
 	case "stop":
 		return cl.Stop(ctx)
+	case "keep-networks": // Windows: let a cable and Wi-Fi stay connected together
+		on, err := onOff()
+		if err != nil {
+			return err
+		}
+		return cl.SetKeepNetworks(ctx, on)
 	case "tun":
 		on, err := onOff()
 		if err != nil {

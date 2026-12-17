@@ -96,6 +96,15 @@ func Handler(m *core.Manager) http.Handler {
 		err := m.SetTUN(body.Enabled)
 		reply(w, m.Status(), err)
 	})
+	mux.HandleFunc("POST /v1/keep-networks", func(w http.ResponseWriter, r *http.Request) {
+		var body struct{ Enabled bool }
+		if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 4096)).Decode(&body); err != nil {
+			fail(w, http.StatusBadRequest, err)
+			return
+		}
+		err := m.SetKeepNetworks(body.Enabled)
+		reply(w, m.Status(), err)
+	})
 	return mux
 }
 
