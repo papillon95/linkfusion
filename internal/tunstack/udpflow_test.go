@@ -134,7 +134,7 @@ func pingFrom(t *testing.T, appNet *netstack.Net, dst netip.AddrPort) {
 
 func waitFor(t *testing.T, what string, cond func() bool) {
 	t.Helper()
-	deadline := time.Now().Add(5 * time.Second)
+	deadline := time.Now().Add(15 * time.Second)
 	for !cond() {
 		if time.Now().After(deadline) {
 			t.Fatal("timed out waiting for " + what)

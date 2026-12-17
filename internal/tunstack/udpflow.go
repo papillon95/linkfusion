@@ -48,7 +48,7 @@ func (t *flowTable) add(f *udpFlow) {
 		var oldest *udpFlow
 		var oldestAt int64
 		for g := range t.flows {
-			if at := g.last.Load(); oldest == nil || at < oldestAt {
+			if at := g.seq.Load(); oldest == nil || at < oldestAt {
 				oldest, oldestAt = g, at
 			}
 		}
@@ -138,6 +138,7 @@ type udpFlow struct {
 	port uint16 // destination port
 
 	last   atomic.Int64 // UnixNano of the last datagram
+	seq    atomic.Int64 // activity order: higher is more recent (clocks can be coarse)
 	once   sync.Once
 	closed chan struct{}
 }
@@ -145,10 +146,19 @@ type udpFlow struct {
 func newUDPFlow(t *flowTable, c *gonet.UDPConn, wq *waiter.Queue, ep tcpip.Endpoint, port uint16) *udpFlow {
 	f := &udpFlow{UDPConn: c, ep: ep, wq: wq, t: t, port: port, closed: make(chan struct{})}
 	f.last.Store(time.Now().UnixNano())
+	f.seq.Store(activity.Add(1))
 	return f
 }
 
-func (f *udpFlow) touch() { f.last.Store(time.Now().UnixNano()) }
+func (f *udpFlow) touch() {
+	f.last.Store(time.Now().UnixNano())
+	f.seq.Store(activity.Add(1))
+}
+
+// activity orders flows by their latest datagram. Timestamps alone tie on
+// systems with a coarse clock (Windows), which would make "least recently
+// active" arbitrary.
+var activity atomic.Int64
 
 func (f *udpFlow) Read(b []byte) (int, error) {
 	n, err := f.UDPConn.Read(b)
