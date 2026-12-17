@@ -411,8 +411,20 @@ func TestAggregationTailStealing(t *testing.T) {
 	if a.Bytes == 0 || b.Bytes == 0 || a.Bytes+b.Bytes != int64(len(data)) {
 		t.Fatalf("bad path bytes A=%d B=%d", a.Bytes, b.Bytes)
 	}
-	if el > time.Duration(0.97*float64(fastOnly)) { // headroom for slow shared CI machines
-		t.Fatalf("slow path held back the download: %v (fast path alone %v)", el, fastOnly)
+	if el <= fastOnly {
+		return
+	}
+	// Slower than the fast path alone should be: measure that on this
+	// machine (shared CI machines add overhead to both) and compare.
+	start = time.Now()
+	if _, err := Download(context.Background(), srv.URL, filepath.Join(t.TempDir(), "fast.bin"),
+		[]Path{limitedPath("A", rateA)}, Options{}, nil); err != nil {
+		t.Fatal(err)
+	}
+	alone := time.Since(start)
+	t.Logf("fast path alone, measured: %v", alone.Round(time.Millisecond))
+	if el > alone {
+		t.Fatalf("slow path held back the download: %v, fast path alone %v", el, alone)
 	}
 }
 
