@@ -35,9 +35,11 @@ type dlJob struct {
 }
 
 type downloads struct {
-	mu   sync.Mutex
-	next int
-	jobs []*dlJob
+	mu     sync.Mutex
+	next   int
+	jobs   []*dlJob
+	closed bool
+	wg     sync.WaitGroup
 }
 
 func downloadsDir() string {
@@ -50,22 +52,6 @@ func downloadsDir() string {
 		return d
 	}
 	return home
-}
-
-// freeName returns dir/name, or "name (2).ext" and so on if it exists.
-func freeName(dir, name string) string {
-	p := filepath.Join(dir, name)
-	ext := filepath.Ext(name)
-	base := strings.TrimSuffix(name, ext)
-	for i := 2; i < 1000; i++ {
-		_, err1 := os.Stat(p)
-		_, err2 := os.Stat(p + ".part")
-		if errors.Is(err1, os.ErrNotExist) && errors.Is(err2, os.ErrNotExist) {
-			return p
-		}
-		p = filepath.Join(dir, fmt.Sprintf("%s (%d)%s", base, i, ext))
-	}
-	return p
 }
 
 // paths lists the networks to download over: the ones LinkFusion finds
@@ -100,9 +86,19 @@ func (d *downloads) start(b *backend, raw string) (*dlJob, error) {
 	if len(paths) == 0 {
 		return nil, errors.New("no working network")
 	}
-	dest := freeName(downloadsDir(), fetch.FileName(u.String(), nil))
-	ctx, cancel := context.WithCancel(context.Background())
 	d.mu.Lock()
+	if d.closed {
+		d.mu.Unlock()
+		return nil, errors.New("LinkFusion is closing")
+	}
+	// Reserving the name under the lock: two downloads started together
+	// (a double click, two links ending in the same name) never share a file.
+	dest, err := fetch.Reserve(downloadsDir(), fetch.FileName(u.String(), nil))
+	if err != nil {
+		d.mu.Unlock()
+		return nil, err
+	}
+	ctx, cancel := context.WithCancel(context.Background())
 	d.next++
 	j := &dlJob{ID: d.next, URL: u.String(), File: dest, State: "running", Started: time.Now(), cancel: cancel}
 	d.jobs = append(d.jobs, j)
@@ -114,8 +110,10 @@ func (d *downloads) start(b *backend, raw string) (*dlJob, error) {
 			}
 		}
 	}
+	d.wg.Add(1)
 	d.mu.Unlock()
 	go func() {
+		defer d.wg.Done()
 		p, err := fetch.Download(ctx, j.URL, dest, paths, fetch.Options{UserAgent: "Mozilla/5.0 LinkFusion"}, func(p fetch.Progress) {
 			d.mu.Lock()
 			j.Progress = p
@@ -129,10 +127,10 @@ func (d *downloads) start(b *backend, raw string) (*dlJob, error) {
 			j.State = "done"
 		case ctx.Err() != nil:
 			j.State = "cancelled"
-			os.Remove(dest + ".part")
+			fetch.Unreserve(dest)
 		default:
 			j.State, j.Error = "failed", err.Error()
-			os.Remove(dest + ".part")
+			fetch.Unreserve(dest)
 		}
 		b.log.Info("accelerated download finished", "file", filepath.Base(dest), "state", j.State, "bytes", p.Done, "err", j.Error)
 	}()
@@ -160,13 +158,22 @@ func (d *downloads) find(id int) *dlJob {
 	return nil
 }
 
+// cancelAll stops every download and waits briefly for them to remove
+// their partial files, so quitting leaves nothing behind in Downloads.
 func (d *downloads) cancelAll() {
 	d.mu.Lock()
-	defer d.mu.Unlock()
+	d.closed = true
 	for _, j := range d.jobs {
 		if j.cancel != nil {
 			j.cancel()
 		}
+	}
+	d.mu.Unlock()
+	done := make(chan struct{})
+	go func() { d.wg.Wait(); close(done) }()
+	select {
+	case <-done:
+	case <-time.After(3 * time.Second):
 	}
 }
 

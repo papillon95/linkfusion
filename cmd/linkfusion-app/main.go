@@ -11,6 +11,7 @@ import (
 	"image/color"
 	"io/fs"
 	"log/slog"
+	"net"
 	"net/http"
 	"os"
 	"os/signal"
@@ -25,7 +26,7 @@ import (
 	"linkfusion/internal/core"
 )
 
-var version = "0.8.0"
+var version = "0.8.1"
 
 //go:embed frontend
 var frontend embed.FS
@@ -227,11 +228,39 @@ func rate(bps float64) string {
 	return fmt.Sprintf("%.0f B/s", bps)
 }
 
+// localOnly refuses requests that a web page elsewhere could make: a Host
+// that is not this computer (DNS rebinding) or a write from another origin
+// (a page POSTing to localhost).
+func localOnly(h http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		host, _, err := net.SplitHostPort(r.Host)
+		if err != nil {
+			host = r.Host
+		}
+		ip := net.ParseIP(host)
+		if host != "localhost" && (ip == nil || !ip.IsLoopback()) {
+			http.Error(w, "forbidden", http.StatusForbidden)
+			return
+		}
+		if r.Method != http.MethodGet && r.Method != http.MethodHead {
+			if o := r.Header.Get("Origin"); o != "" && o != "http://"+r.Host {
+				http.Error(w, "forbidden", http.StatusForbidden)
+				return
+			}
+			if r.Header.Get("Sec-Fetch-Site") == "cross-site" {
+				http.Error(w, "forbidden", http.StatusForbidden)
+				return
+			}
+		}
+		h.ServeHTTP(w, r)
+	})
+}
+
 // serveWeb serves the UI over plain HTTP until interrupted.
 func serveWeb(addr string, b *backend, assets http.Handler, log *slog.Logger) {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
-	srv := &http.Server{Addr: addr, Handler: b.handler(assets)}
+	srv := &http.Server{Addr: addr, Handler: localOnly(b.handler(assets))}
 	go func() {
 		<-ctx.Done()
 		srv.Close()

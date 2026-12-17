@@ -26,7 +26,7 @@ var (
 	UDPIdleTimeout = 2 * time.Minute
 	// DNSIdleTimeout is the same for flows to port 53, which carry a
 	// query and its answer and are then done.
-	DNSIdleTimeout = 15 * time.Second
+	DNSIdleTimeout = 30 * time.Second // longer than a slow forward over several dead servers
 )
 
 // flowTable tracks a stack's open UDP flows.
@@ -122,7 +122,13 @@ func (st *Stack) reapUDP(ctx context.Context) {
 		case <-tk.C:
 		}
 		for _, f := range st.udp.idle(time.Now().UnixNano(), udpIdle, dnsIdle) {
-			f.Close()
+			limit := udpIdle
+			if f.port == 53 {
+				limit = dnsIdle
+			}
+			if time.Now().UnixNano()-f.last.Load() > int64(limit) { // still idle
+				f.Close()
+			}
 		}
 	}
 }

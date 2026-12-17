@@ -84,7 +84,7 @@ func Default() Config {
 		HTTP:         "127.0.0.1:10801",
 		Adaptive:     &t,
 		BuiltinRules: &t,
-		ProxyBypass:  []string{"localhost", "127.0.0.1", "::1", "*.local", "10.*", "172.16.*", "192.168.*", "169.254.*"},
+		ProxyBypass:  defaultBypass(),
 		DNS: DNS{
 			Mode:     "link",
 			DoH:      []string{"https://223.5.5.5/dns-query", "https://1.1.1.1/dns-query"},
@@ -169,4 +169,16 @@ func Dir(machine bool) string {
 		return filepath.Join(d, "LinkFusion")
 	}
 	return "."
+}
+
+// defaultBypass lists the addresses the system proxy leaves alone: this
+// computer and private networks (a router's admin page, a hotel's login
+// page). Wildcards rather than CIDR, which Windows does not understand;
+// 172.16.0.0/12 is 172.16.* through 172.31.*.
+func defaultBypass() []string {
+	b := []string{"localhost", "127.0.0.1", "::1", "*.local", "10.*"}
+	for i := 16; i <= 31; i++ {
+		b = append(b, fmt.Sprintf("172.%d.*", i))
+	}
+	return append(b, "192.168.*", "169.254.*")
 }

@@ -21,13 +21,19 @@ type State struct {
 	Minimize bool `json:"minimize"`
 	// Changed: LinkFusion set it to allow both, and can undo that.
 	Changed bool `json:"changed"`
-	// Relevant: there is a connected cable and a Wi-Fi adapter, so the
-	// policy matters now.
+	// Relevant: a cable is connected and the Wi-Fi is not, so the policy
+	// may be what keeps the Wi-Fi off.
 	Relevant bool `json:"relevant"`
+	// CanChange: LinkFusion runs with administrator rights (as the
+	// service), which changing the policy needs.
+	CanChange bool `json:"canChange"`
 }
 
 // ErrNotWindows is returned by Allow and Restore elsewhere.
 var ErrNotWindows = errors.New("only Windows has this setting")
+
+// ErrManaged: the organisation's Group Policy sets this and overrides it.
+var ErrManaged = errors.New("this computer's Group Policy (set by your organisation) changed it back")
 
 const stateFile = "wcm-state.json"
 

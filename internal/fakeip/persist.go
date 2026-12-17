@@ -140,7 +140,12 @@ func (p *Pool) load(path string) error {
 		byIP[ip], byName[name] = name, ip
 	}
 	p.mu.Lock()
-	p.byIP, p.byName, p.next, p.dirty = byIP, byName, sp.Next, false
+	// The file can be up to one save interval old (after a crash): the
+	// addresses handed out since then are unknown here, and they sit right
+	// where allocation resumes. Skip past them, so a program still holding
+	// one is refused rather than sent to a different site.
+	gap := min(uint32(4096), sp.Size/16)
+	p.byIP, p.byName, p.next, p.dirty = byIP, byName, (sp.Next+gap)%sp.Size, false
 	p.mu.Unlock()
 	return nil
 }

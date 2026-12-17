@@ -212,7 +212,10 @@ function fillWcm() {
   const row = $("#s-wcm-card");
   if (!row) return;
   row.hidden = !(st && st.wcm);
-  if (st && st.wcm) $("#s-wcm").checked = !st.wcm.minimize;
+  if (st && st.wcm) {
+    $("#s-wcm").checked = !st.wcm.minimize;
+    $("#s-wcm").disabled = !st.wcm.canChange && !st.wcm.changed;
+  }
 }
 
 // What a second network could be, given the one there is.
@@ -352,15 +355,6 @@ function renderTip(nets) {
   const single = accelState() === "on" && nets.length >= 2 &&
     nets.reduce((a, n) => a + n.active, 0) === 1 && nets.reduce((a, n) => a + n.rx, 0) > 200 * 1024;
   const st = S.status;
-  if (st.wcm && st.wcm.minimize && st.wcm.relevant) {
-    tip.className = "tip";
-    tip.replaceChildren(el("div", {},
-      el("h4", {}, t("wcm.title")),
-      el("p", {}, t("wcm.text")),
-      el("div", { class: "actions left" },
-        el("button", { class: "btn primary", onclick: () => keepNetworks(true) }, t("wcm.allow")))));
-    return;
-  }
   const captive = netList().find((n) => n.used && n.captive);
   if (captive) {
     tip.className = "tip";
@@ -371,15 +365,6 @@ function renderTip(nets) {
         el("button", { class: "btn primary", onclick: openLogin }, t("net.captiveOpen")))));
     return;
   }
-  const sameG = sameLines(nets)[0];
-  if (sameG && sameG.length === nets.length) {
-    tip.className = "tip";
-    tip.replaceChildren(el("div", {},
-      el("h4", {}, t("tip.same", { names: sameG.map((n) => n.label).join("、") })),
-      el("p", {}, t("tip.sameText")),
-      el("ul", {}, ...addNetIdeas(nets[0].kind).map((idea) => el("li", {}, idea)))));
-    return;
-  }
   if (over) {
     tip.className = "tip";
     tip.replaceChildren(el("div", {},
@@ -388,6 +373,24 @@ function renderTip(nets) {
       el("div", { class: "actions left" },
         el("button", { class: "btn primary", onclick: () => setWeight(over.name, 0.2) }, t("tip.overLess")),
         el("button", { class: "btn", onclick: () => toggleIface(over.name, false) }, t("tip.overOff")))));
+    return;
+  }
+  if (st.wcm && st.wcm.minimize && st.wcm.relevant) {
+    tip.className = "tip";
+    tip.replaceChildren(el("div", {},
+      el("h4", {}, t("wcm.title")),
+      el("p", {}, t(st.wcm.canChange ? "wcm.text" : "wcm.textNoAdmin")),
+      st.wcm.canChange ? el("div", { class: "actions left" },
+        el("button", { class: "btn primary", onclick: () => keepNetworks(true) }, t("wcm.allow"))) : ""));
+    return;
+  }
+  const sameG = sameLines(nets)[0];
+  if (sameG && sameG.length === nets.length) {
+    tip.className = "tip";
+    tip.replaceChildren(el("div", {},
+      el("h4", {}, t("tip.same", { names: sameG.map((n) => n.label).join("、") })),
+      el("p", {}, t("tip.sameText")),
+      el("ul", {}, ...addNetIdeas(nets[0].kind).map((idea) => el("li", {}, idea)))));
     return;
   }
   if (single) {
@@ -450,10 +453,20 @@ function renderDownloads(list) {
   }));
 }
 $("#dl-btn").addEventListener("click", async () => {
+  const btn = $("#dl-btn");
   const u = $("#dl-url").value.trim();
   if (!u) { toast(t("dl.empty"), true); return; }
-  const r = await fetch("/app/download", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ url: u }) });
-  const d = await r.json().catch(() => ({}));
+  if (btn.disabled) return; // a double click must not start it twice
+  btn.disabled = true;
+  let r, d;
+  try {
+    r = await fetch("/app/download", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ url: u }) });
+    d = await r.json().catch(() => ({}));
+  } catch (e) {
+    toast(t("dl.startFailed", { msg: String(e) }), true); return;
+  } finally {
+    btn.disabled = false;
+  }
   if (!r.ok) { toast(t("dl.startFailed", { msg: d.error || r.statusText }), true); return; }
   $("#dl-url").value = "";
   toast(t("dl.started"));

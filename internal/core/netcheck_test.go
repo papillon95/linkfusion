@@ -44,8 +44,34 @@ func TestCheckDetectsLoginPage(t *testing.T) {
 	defer portal.Close()
 	dead := "https://127.0.0.1:1/"
 	withCheckURLs(t, []string{dead}, []struct{ url, want string }{{portal.URL, "Success"}}, nil)
-	if r := checkLink(context.Background(), &net.Dialer{}); !r.Captive {
+	r := checkLink(context.Background(), &net.Dialer{})
+	if !r.Captive || r.Login != "login.example" {
 		t.Fatalf("login page not detected: %+v", r)
+	}
+}
+
+// A slow or overloaded network is not a login page: an error status, or a
+// page whose body never finishes, must not take a working link out of use.
+func TestCheckNoFalseLoginWhenSlowOrBusy(t *testing.T) {
+	busy := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		http.Error(w, "busy", http.StatusServiceUnavailable)
+	}))
+	defer busy.Close()
+	release := make(chan struct{})
+	slow := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Length", "100")
+		w.WriteHeader(200)
+		w.(http.Flusher).Flush()
+		select { // headers, then the body never comes
+		case <-release:
+		case <-r.Context().Done():
+		}
+	}))
+	defer slow.Close()
+	defer close(release)
+	withCheckURLs(t, []string{"https://127.0.0.1:1/"}, []struct{ url, want string }{{busy.URL, "Success"}, {slow.URL, "Success"}}, nil)
+	if r := checkLink(context.Background(), &net.Dialer{}); r.Captive {
+		t.Fatalf("false login page: %+v", r)
 	}
 }
 

@@ -68,12 +68,18 @@ var (
 	stallTimeout   = 15 * time.Second
 	probeStagger   = 1500 * time.Millisecond
 	progressPeriod = 500 * time.Millisecond
+	// probeHold is how long a 200 (no range support) waits for another
+	// path to answer 206 before the download goes single-stream.
+	probeHold = 3 * time.Second
+	// refreshEvery limits how often an expired signed URL is re-resolved.
+	refreshEvery = 30 * time.Second
 )
 
 var (
 	errChanged = errors.New("fetch: remote file changed during download (validator mismatch)")
 	errStalled = errors.New("fetch: no data received for too long")
 	errShort   = errors.New("fetch: response ended before range was complete")
+	errExpired = errors.New("fetch: the download link expired")
 )
 
 type pathState struct {
@@ -111,7 +117,10 @@ type dl struct {
 	cancel context.CancelCauseFunc
 	o      Options
 
-	url     string // final URL after redirects
+	orig    string    // URL as given; re-resolved when a signed link expires
+	url     string    // final URL after redirects; guarded by mu once ranged starts
+	probePi int       // path that answered the probe
+	refresh time.Time // last re-resolve, guarded by mu
 	dest    string
 	f       *os.File
 	paths   []*pathState
@@ -146,7 +155,7 @@ func Download(ctx context.Context, url, dest string, paths []Path, o Options, pr
 	if o.UserAgent == "" {
 		o.UserAgent = "LinkFusion-fetch/1.0"
 	}
-	d := &dl{o: o, url: url, dest: dest, total: -1, started: time.Now(), inflight: map[*chunk]struct{}{}}
+	d := &dl{o: o, orig: url, url: url, dest: dest, total: -1, started: time.Now(), inflight: map[*chunk]struct{}{}}
 	d.cond = sync.NewCond(&d.mu)
 	d.ctx, d.cancel = context.WithCancelCause(ctx)
 	defer d.cancel(nil)
@@ -250,41 +259,77 @@ func (d *dl) probe() (probeResult, error) {
 	timer := time.NewTimer(probeStagger)
 	defer timer.Stop()
 	var lastErr error
+	var held probeResult // a 200 kept while other paths still may answer 206
+	closeProbe := func(r probeResult) {
+		r.resp.Body.Close()
+		r.cancel(nil)
+	}
 	for {
 		select {
 		case r := <-ch:
 			outstanding--
 			if r.err == nil {
 				switch r.resp.StatusCode {
-				case http.StatusOK, http.StatusPartialContent, http.StatusRequestedRangeNotSatisfiable:
+				case http.StatusPartialContent, http.StatusRequestedRangeNotSatisfiable:
+					if held.resp != nil {
+						closeProbe(held)
+					}
+					d.drainProbes(ch, outstanding, cancels, r.pi)
+					return r, nil
+				case http.StatusOK:
+					// No range support, or a login page or proxy on this
+					// path. Ask the other paths too: a 206 from one of
+					// them wins.
+					if held.resp == nil {
+						held = r
+						for next < n {
+							launch(next)
+							next++
+							outstanding++
+						}
+						timer.Reset(probeHold)
+					} else {
+						closeProbe(r)
+					}
 				default:
-					r.resp.Body.Close()
-					r.cancel(nil)
-					r.err = fmt.Errorf("fetch: server answered %s", r.resp.Status)
-					// A definite HTTP error from the server is final.
-					d.drainProbes(ch, outstanding, cancels, -1)
-					return r, r.err
+					// One path's answer: on another network the same URL
+					// may work (a login page answers 511, a proxy 403).
+					lastErr = fmt.Errorf("fetch: server answered %s", r.resp.Status)
+					closeProbe(r)
+					r.err = lastErr
 				}
-				d.drainProbes(ch, outstanding, cancels, r.pi)
-				return r, nil
+			} else {
+				r.cancel(nil)
+				lastErr = r.err
 			}
-			r.cancel(nil)
-			lastErr = r.err
-			d.mu.Lock()
-			d.paths[r.pi].consec++
-			d.mu.Unlock()
-			if next < n {
-				launch(next)
-				next++
-				outstanding++
-				timer.Reset(probeStagger)
-			} else if outstanding == 0 {
+			if r.err != nil {
+				d.mu.Lock()
+				d.paths[r.pi].consec++
+				d.mu.Unlock()
+				if next < n {
+					launch(next)
+					next++
+					outstanding++
+					if held.resp == nil {
+						timer.Reset(probeStagger)
+					}
+				}
+			}
+			if outstanding == 0 {
+				if held.resp != nil {
+					d.drainProbes(ch, 0, cancels, held.pi)
+					return held, nil
+				}
 				if ctxErr := d.ctxErr(); ctxErr != nil {
 					return probeResult{}, ctxErr
 				}
 				return probeResult{}, fmt.Errorf("fetch: no path could reach the server: %w", lastErr)
 			}
 		case <-timer.C:
+			if held.resp != nil {
+				d.drainProbes(ch, outstanding, cancels, held.pi)
+				return held, nil
+			}
 			if next < n {
 				launch(next)
 				next++
@@ -292,6 +337,9 @@ func (d *dl) probe() (probeResult, error) {
 				timer.Reset(probeStagger)
 			}
 		case <-d.ctx.Done():
+			if held.resp != nil {
+				closeProbe(held)
+			}
 			d.drainProbes(ch, outstanding, cancels, -1)
 			return probeResult{}, d.ctxErr()
 		}
@@ -331,6 +379,7 @@ func (d *dl) run() error {
 	resp := pr.resp
 	d.mu.Lock()
 	d.url = resp.Request.URL.String() // final URL after redirects
+	d.probePi = pr.pi
 	d.mu.Unlock()
 
 	f, err := os.OpenFile(d.dest+".part", os.O_RDWR|os.O_CREATE|os.O_TRUNC, 0o644)
@@ -612,9 +661,38 @@ func (d *dl) worker(pi int) {
 			return
 		}
 		if errors.Is(err, errChanged) {
-			d.fail(err)
+			if pi == d.probePi {
+				d.fail(err) // the file itself changed
+				d.mu.Unlock()
+				return
+			}
+			// Another network reached a different copy (CDN edge, mirror,
+			// proxy). Stop using this path; the others finish the file.
+			ps.failed.Store(true)
+			d.queue = append([]*chunk{c}, d.queue...)
+			if d.allFailedLocked() {
+				d.fail(err)
+			}
+			d.cond.Broadcast()
 			d.mu.Unlock()
 			return
+		}
+		if errors.Is(err, errExpired) && time.Since(d.refresh) > refreshEvery {
+			d.refresh = time.Now()
+			d.queue = append([]*chunk{c}, d.queue...)
+			d.mu.Unlock()
+			if rerr := d.reresolve(ps); rerr != nil {
+				err = fmt.Errorf("%w (%v)", err, rerr)
+				d.mu.Lock()
+				d.fail(err)
+				d.cond.Broadcast()
+				d.mu.Unlock()
+				return
+			}
+			d.mu.Lock()
+			d.cond.Broadcast()
+			d.mu.Unlock()
+			continue
 		}
 		if err == nil {
 			err = errShort
@@ -623,7 +701,9 @@ func (d *dl) worker(pi int) {
 			ps.consec = 0
 		}
 		ps.consec++
-		c.fails++
+		if got == 0 { // an attempt that made progress is not a failure
+			c.fails++
+		}
 		if c.fails >= d.o.Retries {
 			d.fail(fmt.Errorf("fetch: range %d-%d failed %d times: %w", c.pos, c.end-1, c.fails, err))
 			d.mu.Unlock()
@@ -688,7 +768,10 @@ func (d *dl) fetchChunk(ps *pathState, c *chunk) (int64, error) {
 	timer := time.AfterFunc(stallTimeout, func() { cancel(errStalled) })
 	defer timer.Stop()
 
-	req, err := d.newRequest(rctx, d.url)
+	d.mu.Lock()
+	u := d.url
+	d.mu.Unlock()
+	req, err := d.newRequest(rctx, u)
 	if err != nil {
 		return 0, err
 	}
@@ -707,6 +790,8 @@ func (d *dl) fetchChunk(ps *pathState, c *chunk) (int64, error) {
 	case http.StatusPartialContent:
 	case http.StatusOK:
 		return 0, errChanged
+	case http.StatusUnauthorized, http.StatusForbidden, http.StatusGone:
+		return 0, fmt.Errorf("%w: range request answered %s", errExpired, resp.Status)
 	default:
 		return 0, fmt.Errorf("fetch: range request answered %s", resp.Status)
 	}
@@ -959,4 +1044,36 @@ func (d *dl) ticker(stop <-chan struct{}, progress func(Progress)) {
 			progress(p)
 		}
 	}
+}
+
+// reresolve follows the original URL again, for signed links (GitHub
+// releases, S3, OSS) that expire before a long download ends. The new final
+// URL must serve the same file.
+func (d *dl) reresolve(ps *pathState) error {
+	ctx, cancel := context.WithTimeout(d.ctx, 30*time.Second)
+	defer cancel()
+	req, err := d.newRequest(ctx, d.orig)
+	if err != nil {
+		return err
+	}
+	req.Header.Set("Range", "bytes=0-0")
+	if d.valid != "" {
+		req.Header.Set("If-Range", d.valid)
+	}
+	resp, err := ps.client.Do(req)
+	if err != nil {
+		return err
+	}
+	io.Copy(io.Discard, io.LimitReader(resp.Body, 4096))
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusPartialContent {
+		return fmt.Errorf("the link answered %s", resp.Status)
+	}
+	if _, _, tot, ok := parseContentRange(resp.Header.Get("Content-Range")); !ok || tot != d.total {
+		return errChanged
+	}
+	d.mu.Lock()
+	d.url = resp.Request.URL.String()
+	d.mu.Unlock()
+	return nil
 }

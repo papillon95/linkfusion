@@ -410,3 +410,118 @@ func TestAggregationTailStealing(t *testing.T) {
 		t.Fatalf("slow path held back the download: %v (fast path alone %v)", el, fastOnly)
 	}
 }
+
+// pathVia sends every connection of this path to srv, whatever host the URL
+// names: like a second network that reaches a different CDN edge or a
+// login page.
+func pathVia(name string, srv *httptest.Server) Path {
+	addr := srv.Listener.Addr().String()
+	return Path{Name: name, Dial: func(ctx context.Context, network, _ string) (net.Conn, error) {
+		var d net.Dialer
+		return d.DialContext(ctx, network, addr)
+	}}
+}
+
+// A second network reaches a copy with another ETag: that network stops
+// being used, the download still finishes on the first.
+func TestOtherCopyOnOnePath(t *testing.T) {
+	data := randomData(t, 8*mib)
+	a := httptest.NewServer(serveFile(data, `"edge-a"`))
+	defer a.Close()
+	b := httptest.NewServer(serveFile(data, `"edge-b"`))
+	defer b.Close()
+	dest := filepath.Join(t.TempDir(), "out.bin")
+	_, err := Download(context.Background(), a.URL+"/f.bin", dest,
+		[]Path{pathVia("A", a), pathVia("B", b)}, Options{ChunkSize: mib, PerPath: 2}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	checkFile(t, dest, data)
+}
+
+// A login page on the first network (511, or a 200 HTML page) must neither
+// fail the download nor end up saved as the file.
+func TestLoginPageOnOnePath(t *testing.T) {
+	data := randomData(t, 4*mib)
+	good := httptest.NewServer(serveFile(data, `"v1"`))
+	defer good.Close()
+	for _, code := range []int{http.StatusNetworkAuthenticationRequired, http.StatusOK} {
+		portal := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			w.Header().Set("Content-Type", "text/html")
+			w.WriteHeader(code)
+			w.Write([]byte("<html>login</html>"))
+		}))
+		dest := filepath.Join(t.TempDir(), "out.bin")
+		_, err := Download(context.Background(), good.URL+"/f.zip", dest,
+			[]Path{pathVia("hotel", portal), pathVia("home", good)}, Options{ChunkSize: mib}, nil)
+		portal.Close()
+		if err != nil {
+			t.Fatalf("portal answering %d: %v", code, err)
+		}
+		checkFile(t, dest, data)
+	}
+}
+
+// A link that drops every 512 KiB still finishes: attempts that made
+// progress are not failures.
+func TestFlakyButProgressing(t *testing.T) {
+	data := randomData(t, 6*mib)
+	inner := serveFile(data, `"v1"`)
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		inner(&cutWriter{ResponseWriter: w, left: 512 << 10}, r)
+	}))
+	defer srv.Close()
+	dest := filepath.Join(t.TempDir(), "out.bin")
+	_, err := Download(context.Background(), srv.URL+"/f.bin", dest,
+		[]Path{pathVia("A", srv)}, Options{ChunkSize: 4 * mib, PerPath: 1}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	checkFile(t, dest, data)
+}
+
+type cutWriter struct {
+	http.ResponseWriter
+	left int
+}
+
+func (c *cutWriter) Write(p []byte) (int, error) {
+	if c.left <= 0 {
+		panic(http.ErrAbortHandler) // drop the connection
+	}
+	if len(p) > c.left {
+		p = p[:c.left]
+	}
+	c.left -= len(p)
+	return c.ResponseWriter.Write(p)
+}
+
+// A signed link that expires mid-download is followed again.
+func TestExpiredLinkIsRenewed(t *testing.T) {
+	data := randomData(t, 6*mib)
+	inner := serveFile(data, `"v1"`)
+	var sig atomic.Int32
+	var served atomic.Int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/start" {
+			http.Redirect(w, r, fmt.Sprintf("/file?sig=%d", sig.Load()), http.StatusFound)
+			return
+		}
+		if r.URL.Query().Get("sig") != strconv.Itoa(int(sig.Load())) {
+			http.Error(w, "expired", http.StatusForbidden)
+			return
+		}
+		if served.Add(1) == 3 {
+			sig.Add(1) // the link expires after a couple of chunks
+		}
+		inner(w, r)
+	}))
+	defer srv.Close()
+	dest := filepath.Join(t.TempDir(), "out.bin")
+	_, err := Download(context.Background(), srv.URL+"/start", dest,
+		[]Path{pathVia("A", srv)}, Options{ChunkSize: mib, PerPath: 1}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	checkFile(t, dest, data)
+}

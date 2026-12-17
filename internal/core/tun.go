@@ -388,6 +388,10 @@ func readDatagram(conn net.Conn) (*[]byte, int, error) {
 		if err := w.WaitRead(); err != nil {
 			return nil, 0, err
 		}
+		// The stack closes idle flows itself, and WaitRead ignores the
+		// deadline: an expired one would make Read drop the datagram
+		// that just arrived.
+		conn.SetReadDeadline(time.Time{})
 	}
 	bp := proxy.GetUDPBuf()
 	n, err := conn.Read(*bp)

@@ -147,3 +147,22 @@ func TestLoadFallsBack(t *testing.T) {
 		}
 	}
 }
+
+// After a crash the file can miss the newest addresses; a reloaded pool must
+// not hand those straight out again for other names.
+func TestLoadSkipsPastSavedCursor(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "p.json")
+	p := NewPool(1 << 16)
+	p.IPFor("saved.test")
+	if err := p.Save(path); err != nil {
+		t.Fatal(err)
+	}
+	lost := p.IPFor("lost.test") // handed out after the last save
+	q, err := LoadPool(path, 1<<16)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := q.IPFor("other.test"); got == lost {
+		t.Fatalf("after reload %s went to a different name", lost)
+	}
+}

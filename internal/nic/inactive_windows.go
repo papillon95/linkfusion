@@ -85,8 +85,8 @@ func hasUsableAddr(a *windows.IpAdapterAddresses) bool {
 }
 
 // HasWiredAndWiFi reports whether the machine has a connected wired
-// adapter and a Wi-Fi adapter: the case where Windows, by default, drops
-// the Wi-Fi connection (see WCM).
+// adapter and a Wi-Fi adapter that is not connected: the case where
+// Windows, by default, drops the Wi-Fi connection (see WCM).
 func HasWiredAndWiFi() bool {
 	wired, wifi := false, false
 	for a := adapters(); a != nil; a = a.Next {
@@ -96,7 +96,9 @@ func HasWiredAndWiFi() bool {
 		}
 		switch a.IfType {
 		case windows.IF_TYPE_IEEE80211:
-			wifi = true
+			if a.OperStatus != windows.IfOperStatusUp || !hasUsableAddr(a) {
+				wifi = true // present but not connected: maybe dropped by Windows
+			}
 		case ifTypeEthernet:
 			if a.OperStatus == windows.IfOperStatusUp {
 				wired = true

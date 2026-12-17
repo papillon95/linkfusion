@@ -7,6 +7,7 @@ import (
 	"io"
 	"net"
 	"net/http"
+	"net/url"
 	"regexp"
 	"strings"
 	"sync"
@@ -22,6 +23,7 @@ import (
 type LinkCheck struct {
 	ExitIP  string    `json:"exitIp,omitempty"`
 	Captive bool      `json:"captive,omitempty"` // needs a web login; kept out of use until then
+	Login   string    `json:"login,omitempty"`   // host of the login page, when it redirected there
 	At      time.Time `json:"at"`
 }
 
@@ -105,7 +107,17 @@ func (c *Core) checkLinks(ctx context.Context) {
 			if ctx.Err() != nil {
 				return
 			}
-			c.Sched.SetBlocked(name, r.Captive)
+			c.mu.Lock()
+			cur := c.outs[name]
+			c.mu.Unlock()
+			if cur == nil || cur.Key() != key {
+				return // the link changed while it was checked: its own check decides
+			}
+			hosts := []string{"captive.apple.com", "www.msftconnecttest.com", "msftconnecttest.com"}
+			if r.Login != "" {
+				hosts = append(hosts, r.Login)
+			}
+			c.Sched.SetBlocked(name, r.Captive, hosts...)
 			if r.Captive && !old.Captive {
 				c.log.Warn("this network needs a login in the browser first; it is not used until then", "link", name)
 			} else if old.Captive && !r.Captive {
@@ -134,7 +146,8 @@ type dialer interface {
 var checkTLS *tls.Config
 
 func checkLink(ctx context.Context, ob dialer) LinkCheck {
-	r := LinkCheck{At: time.Now()}
+	r := LinkCheck{}
+	defer func() { r.At = time.Now() }() // rechecks count from the end of a check
 	tr := &http.Transport{
 		Proxy:             nil,
 		DialContext:       ob.DialContext,
@@ -145,43 +158,81 @@ func checkLink(ctx context.Context, ob dialer) LinkCheck {
 	defer tr.CloseIdleConnections()
 	cl := &http.Client{Transport: tr, Timeout: 6 * time.Second,
 		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
-	get := func(u string) (int, string, error) {
+	type answer struct {
+		code     int
+		body     string
+		location string
+	}
+	get := func(ctx context.Context, u string) (answer, error) {
 		req, err := http.NewRequestWithContext(ctx, "GET", u, nil)
 		if err != nil {
-			return 0, "", err
+			return answer{}, err
 		}
 		resp, err := cl.Do(req)
 		if err != nil {
-			return 0, "", err
+			return answer{}, err
 		}
 		defer resp.Body.Close()
-		b, _ := io.ReadAll(io.LimitReader(resp.Body, 16<<10))
-		return resp.StatusCode, string(b), nil
+		b, err := io.ReadAll(io.LimitReader(resp.Body, 16<<10))
+		if err != nil {
+			return answer{}, err // cut off: a slow network, not a login page
+		}
+		return answer{resp.StatusCode, string(b), resp.Header.Get("Location")}, nil
 	}
+
+	// The login-page check runs alongside the HTTPS ones, so a network that
+	// needs a login is found in seconds, not after every HTTPS attempt timed
+	// out. It decides only if HTTPS gets nowhere.
+	type portal struct {
+		captive bool
+		login   string
+	}
+	pctx, stop := context.WithCancel(ctx)
+	defer stop()
+	pch := make(chan portal, 1)
+	go func() {
+		var p portal
+		ok := false
+		for _, c := range captiveURLs {
+			a, err := get(pctx, c.url)
+			if err != nil {
+				continue
+			}
+			switch {
+			case a.code == 200 && strings.Contains(a.body, c.want):
+				ok = true
+			case a.code >= 300 && a.code < 400:
+				p.captive = true // sent elsewhere: to a login page
+				if u, err := url.Parse(a.location); err == nil && u.Hostname() != "" {
+					p.login = u.Hostname()
+				}
+			case a.code == 200:
+				p.captive = true // its own page instead of the expected text
+			}
+			// Other answers (4xx, 5xx from a proxy or overloaded cache)
+			// say nothing about a login.
+		}
+		if ok {
+			p = portal{}
+		}
+		pch <- p
+	}()
+
 	for _, u := range exitIPURLs {
-		code, body, err := get(u)
-		if err != nil || code != 200 {
+		a, err := get(ctx, u)
+		if err != nil || a.code != 200 {
 			continue
 		}
-		if ip := parseIP(body); ip != "" {
+		if ip := parseIP(a.body); ip != "" {
 			r.ExitIP = ip
 			return r // HTTPS works, so no login page is in the way
 		}
 	}
-	// Nothing over HTTPS: a login page is likely if plain HTTP is answered,
-	// but not with the expected content.
-	answered, ok := false, false
-	for _, c := range captiveURLs {
-		code, body, err := get(c.url)
-		if err != nil {
-			continue
-		}
-		answered = true
-		if code == 200 && strings.Contains(body, c.want) {
-			ok = true
-		}
+	select {
+	case p := <-pch:
+		r.Captive, r.Login = p.captive, p.login
+	case <-ctx.Done():
 	}
-	r.Captive = answered && !ok
 	return r
 }
 

@@ -21,6 +21,7 @@ type Link struct {
 	healthy atomic.Bool
 	removed atomic.Bool
 	blocked atomic.Bool // the network needs a web login first; carries nothing
+	login   []string    // hosts of its login page while blocked; guarded by Scheduler.mu
 	conns   atomic.Uint64
 	errs    atomic.Uint64 // connections that ended with a network error
 

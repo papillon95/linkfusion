@@ -49,8 +49,13 @@ func cmdGet(args []string) error {
 		return errors.New("no usable network interface")
 	}
 	dest := *out
+	reserved := false
 	if dest == "" {
-		dest = fetch.FileName(url, nil)
+		// Never replace a file already here: pick "name (2)" and so on.
+		if dest, err = fetch.Reserve(".", fetch.FileName(url, nil)); err != nil {
+			return err
+		}
+		reserved = true
 	}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
 	defer stop()
@@ -68,7 +73,11 @@ func cmdGet(args []string) error {
 	})
 	fmt.Fprintln(os.Stderr)
 	if err != nil {
-		os.Remove(dest + ".part")
+		if reserved {
+			fetch.Unreserve(dest)
+		} else {
+			os.Remove(dest + ".part")
+		}
 		return err
 	}
 	secs := time.Since(start).Seconds()

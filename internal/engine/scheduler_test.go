@@ -547,3 +547,25 @@ func TestBlockedLinkGetsNothing(t *testing.T) {
 		t.Fatal("after the login the link is still unused")
 	}
 }
+
+// While a network waits for its login, its login page still opens over it:
+// otherwise the browser reaches it over another network and never sees it.
+func TestLoginPageGoesOverBlockedLink(t *testing.T) {
+	a, b := &fakeOut{name: "home"}, &fakeOut{name: "hotel"}
+	s := newSched(DefaultOptions(), a, b)
+	s.SetBlocked("hotel", true, "captive.apple.com", "portal.hotel.example")
+	for _, h := range []string{"captive.apple.com:80", "portal.hotel.example:443"} {
+		c, err := s.DialContext(context.Background(), "tcp", h)
+		if err != nil {
+			t.Fatal(err)
+		}
+		c.Close()
+	}
+	if b.dials.Load() != 2 {
+		t.Fatalf("login page went over %d/2 times via the hotel network", b.dials.Load())
+	}
+	s.SetBlocked("hotel", false)
+	if s.loginLink("captive.apple.com") != "" {
+		t.Fatal("login routing kept after the login")
+	}
+}

@@ -7,6 +7,7 @@ import (
 	"log/slog"
 	"math"
 	"net"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -216,12 +217,37 @@ func (s *Scheduler) Sync(ctx context.Context, outs []Outbound) (added, removed [
 // traffic again (false): for a network that answers but needs a login in
 // the browser first (hotel or airport Wi-Fi), where every connection would
 // fail after it opens.
-func (s *Scheduler) SetBlocked(name string, on bool) {
-	for _, l := range s.all() {
+//
+// While blocked, connections to loginHosts (the OS's captive-portal check
+// pages and the login page they redirect to) still go over this link only:
+// otherwise the browser would reach them over another network and never
+// see the login page.
+func (s *Scheduler) SetBlocked(name string, on bool, loginHosts ...string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for _, l := range s.links {
 		if l.Out.Name() == name {
 			l.blocked.Store(on)
+			l.login = nil
+			if on {
+				for _, h := range loginHosts {
+					l.login = append(l.login, strings.ToLower(h))
+				}
+			}
 		}
 	}
+}
+
+// loginLink is the blocked link whose login page host is, if any.
+func (s *Scheduler) loginLink(host string) string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for _, l := range s.links {
+		if l.blocked.Load() && slices.Contains(l.login, host) {
+			return l.Out.Name()
+		}
+	}
+	return ""
 }
 
 func hostOf(address string) string {
@@ -236,6 +262,9 @@ func hostOf(address string) string {
 // up to two more links if that fails.
 func (s *Scheduler) DialContext(ctx context.Context, network, address string) (net.Conn, error) {
 	host := hostOf(address)
+	if name := s.loginLink(host); name != "" {
+		return s.DialOn(ctx, name, network, address)
+	}
 	tried := map[*Link]bool{}
 	var failed []*Link
 	var lastErr error

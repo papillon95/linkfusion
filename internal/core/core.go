@@ -240,6 +240,7 @@ func (c *Core) watch(ctx context.Context) {
 	defer t.Stop()
 	changes := nic.Changes()
 	warnedProxy := false
+	var lastChange time.Time
 	for i := 0; ; i++ {
 		select {
 		case <-ctx.Done():
@@ -251,8 +252,11 @@ func (c *Core) watch(ctx context.Context) {
 			select {
 			case <-ctx.Done():
 				return
-			case <-time.After(500 * time.Millisecond):
+			case <-time.After(max(500*time.Millisecond, 2*time.Second-time.Since(lastChange))):
+				// at least 2s between change-driven scans: a flapping
+				// adapter must not keep LinkFusion busy
 			}
+			lastChange = time.Now()
 			select {
 			case <-changes:
 			default:

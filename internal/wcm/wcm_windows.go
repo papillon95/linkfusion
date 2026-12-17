@@ -42,10 +42,11 @@ func Get(dir string) State {
 	v, set := read()
 	_, err := os.Stat(filepath.Join(dir, stateFile))
 	return State{
-		Applies:  true,
-		Minimize: !set || v != 0,
-		Changed:  err == nil,
-		Relevant: nic.HasWiredAndWiFi(),
+		Applies:   true,
+		Minimize:  !set || v != 0,
+		Changed:   err == nil,
+		Relevant:  nic.HasWiredAndWiFi(),
+		CanChange: windows.GetCurrentProcessToken().IsElevated(),
 	}
 }
 
@@ -61,7 +62,9 @@ func refresh() {
 // dir first. It needs administrator rights (the service has them).
 func Allow(dir string) error {
 	path := filepath.Join(dir, stateFile)
+	created := false
 	if _, err := os.Stat(path); errors.Is(err, os.ErrNotExist) {
+		created = true
 		v, set := read()
 		b, _ := json.Marshal(saved{Existed: set, Value: v})
 		if err := os.MkdirAll(dir, 0o755); err != nil {
@@ -71,15 +74,26 @@ func Allow(dir string) error {
 			return err
 		}
 	}
+	undo := func(err error) error {
+		if created { // nothing changed: nothing to put back later
+			os.Remove(path)
+		}
+		return err
+	}
 	k, _, err := registry.CreateKey(registry.LOCAL_MACHINE, keyPath, registry.SET_VALUE)
 	if err != nil {
-		return err
+		return undo(err)
 	}
-	defer k.Close()
-	if err := k.SetDWordValue(valueName, 0); err != nil {
-		return err
+	err = k.SetDWordValue(valueName, 0)
+	k.Close()
+	if err != nil {
+		return undo(err)
 	}
 	refresh()
+	if v, set := read(); !set || v != 0 {
+		// A domain's Group Policy wrote its own value straight back.
+		return ErrManaged
+	}
 	return nil
 }
 
