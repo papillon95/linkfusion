@@ -161,7 +161,7 @@ func TestAggregation(t *testing.T) {
 	}
 	// The slow path must carry a fair share (ideal: rateB/(rateA+rateB)).
 	// Time is only a loose check: shared CI machines add overhead.
-	if share, want := float64(b.Bytes)/float64(len(data)), rateB/(rateA+rateB); share < 0.6*want {
+	if share, want := float64(b.Bytes)/float64(len(data)), float64(rateB)/float64(rateA+rateB); share < 0.6*want {
 		t.Fatalf("slow path carried %.0f%%, want about %.0f%%", share*100, want*100)
 	}
 	if el > time.Duration(1.1*float64(fastOnly)) {
